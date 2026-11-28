@@ -1,0 +1,21 @@
+{% macro event_row(e) %}
+<tr>
+  <td><span class="ev ev-{{ e.type }}">{{ EVENT_LABELS.get(e.type, e.type) }}</span></td>
+  <td>
+    {% if e.target_id %}
+      <div>{{ e.target_name or '—' }}</div>
+      <div class="muted small mono">{{ e.target_id }}</div>
+    {% else %}—{% endif %}
+  </td>
+  <td>
+    {% if e.actor_id %}
+      <div>{{ e.actor_name or '—' }}</div>
+    {% else %}<span class="muted">تلقائي</span>{% endif %}
+  </td>
+  <td class="details">
+    {% if e.level %}<span class="pill pill-{{ e.level }}">{{ LEVEL_LABELS.get(e.level, e.level) }}{% if e.type == 'suspicious' %} · {{ e.score }}{% endif %}</span>{% endif %}
+    {{ e.details }}
+  </td>
+  <td class="nowrap"><time data-ts="{{ e.ts }}"></time></td>
+</tr>
+{% endmacro %}

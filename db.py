@@ -1,0 +1,428 @@
+# -*- coding: utf-8 -*-
+"""طبقة قاعدة البيانات (SQLite): إعدادات كل سيرفر + السجل + الإحصائيات + الهجمات + الجلسات"""
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+
+import aiosqlite
+
+DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "botguard.db"))
+RETENTION_DAYS = 180  # البيانات الأقدم من هذي المدة تنحذف تلقائياً عند التشغيل
+
+# الإعدادات الافتراضية لأي سيرفر جديد
+DEFAULTS = {
+    "log_channel_id": 0,
+    "admin_role_ids": [],
+    "admin_user_ids": [],
+    "trusted_bot_ids": [],
+    "command_channel_ids": [],
+    "fake_check_enabled": True,
+    "new_account_days": 7,
+    "suspicion_threshold": 2,
+    "high_score": 4,
+    "ping_for_suspicious": False,
+    "auto_quarantine": True,
+    "adder_action": "alert",          # alert | kick_bot
+    "raid_count": 5,
+    "raid_window_seconds": 180,
+    "raid_cooldown_seconds": 600,
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id INTEGER PRIMARY KEY,
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS joins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    name TEXT,
+    score INTEGER,
+    level TEXT,
+    ts REAL NOT NULL,
+    status TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_joins_g ON joins(guild_id, ts);
+CREATE INDEX IF NOT EXISTS ix_joins_u ON joins(guild_id, user_id);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    type TEXT NOT NULL,
+    target_id INTEGER DEFAULT 0,
+    target_name TEXT DEFAULT '',
+    actor_id INTEGER DEFAULT 0,
+    actor_name TEXT DEFAULT '',
+    level TEXT DEFAULT '',
+    score INTEGER DEFAULT 0,
+    details TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_events_g ON events(guild_id, ts);
+CREATE TABLE IF NOT EXISTS raid_groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    ids TEXT NOT NULL,
+    channel_id INTEGER,
+    message_id INTEGER DEFAULT 0,
+    closed INTEGER DEFAULT 0,
+    ts REAL
+);
+CREATE TABLE IF NOT EXISTS quarantine (
+    bot_id INTEGER,
+    guild_id INTEGER,
+    roles TEXT,
+    PRIMARY KEY (bot_id, guild_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    expires REAL NOT NULL
+);
+"""
+
+_db = None
+_stored = {}                 # guild_id -> الإعدادات المحفوظة (كاش في الذاكرة)
+_raid_lock = asyncio.Lock()
+
+
+def parse_ids(text: str) -> list:
+    """يستخرج الآيديات من نص فيه منشن أو أرقام (بدون تكرار)"""
+    seen, out = set(), []
+    for x in re.findall(r"\d{15,20}", text or ""):
+        if x not in seen:
+            seen.add(x)
+            out.append(int(x))
+    return out
+
+
+async def init():
+    global _db
+    _db = await aiosqlite.connect(DB_PATH)
+    _db.row_factory = aiosqlite.Row
+    await _db.execute("PRAGMA journal_mode=WAL")
+    await _db.executescript(SCHEMA)
+    cutoff = time.time() - RETENTION_DAYS * 86400
+    await _db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
+    await _db.execute("DELETE FROM joins WHERE ts < ?", (cutoff,))
+    await _db.execute("DELETE FROM raid_groups WHERE ts < ?", (cutoff,))
+    await _db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+    await _db.commit()
+    async with _db.execute("SELECT guild_id, data FROM guild_settings") as cur:
+        async for row in cur:
+            try:
+                _stored[row["guild_id"]] = json.loads(row["data"])
+            except json.JSONDecodeError:
+                pass
+
+
+async def close():
+    if _db is not None:
+        await _db.close()
+
+
+# ══════════ الإعدادات ══════════
+def settings(guild_id: int) -> dict:
+    """إعدادات السيرفر (الافتراضي + المحفوظ). دالة عادية لأنها من الكاش."""
+    return {**DEFAULTS, **_stored.get(guild_id, {})}
+
+
+async def save_settings(guild_id: int, patch: dict):
+    stored = _stored.setdefault(guild_id, {})
+    stored.update(patch)
+    await _db.execute(
+        "INSERT OR REPLACE INTO guild_settings (guild_id, data) VALUES (?, ?)",
+        (guild_id, json.dumps(stored, ensure_ascii=False)),
+    )
+    await _db.commit()
+
+
+# ══════════ السجل (الأحداث) ══════════
+async def add_events(rows: list):
+    if not rows:
+        return
+    now = time.time()
+    await _db.executemany(
+        "INSERT INTO events (guild_id, ts, type, target_id, target_name, actor_id, actor_name, level, score, details) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            (
+                r["guild_id"], r.get("ts", now), r["type"], r.get("target_id", 0), r.get("target_name", ""),
+                r.get("actor_id", 0), r.get("actor_name", ""), r.get("level", ""), r.get("score", 0),
+                r.get("details", ""),
+            )
+            for r in rows
+        ],
+    )
+    await _db.commit()
+
+
+async def add_event(guild_id: int, type: str, **kw):
+    await add_events([{"guild_id": guild_id, "type": type, **kw}])
+
+
+async def list_events(guild_id: int, type_filter: str = "", limit: int = 30, offset: int = 0):
+    where, params = "guild_id = ?", [guild_id]
+    if type_filter:
+        where += " AND type = ?"
+        params.append(type_filter)
+    async with _db.execute(f"SELECT COUNT(*) FROM events WHERE {where}", params) as cur:
+        total = (await cur.fetchone())[0]
+    async with _db.execute(
+        f"SELECT * FROM events WHERE {where} ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?",
+        params + [limit, offset],
+    ) as cur:
+        rows = [dict(r) async for r in cur]
+    return rows, total
+
+
+# ══════════ سجل الدخول ══════════
+async def record_join(guild_id: int, user_id: int, name: str, score: int, level: str):
+    await _db.execute(
+        "INSERT INTO joins (guild_id, user_id, name, score, level, ts) VALUES (?,?,?,?,?,?)",
+        (guild_id, user_id, name, score, level, time.time()),
+    )
+    await _db.commit()
+
+
+def _chunks(items, n=500):
+    for i in range(0, len(items), n):
+        yield items[i:i + n]
+
+
+async def mark_status(guild_id: int, ids, status: str) -> set:
+    """يعلّم الأعضاء (سماح/طرد/حظر) عشان ما يظهرون في القوائم الجماعية. يرجع اللي انعلّموا فعلاً."""
+    ids = list(ids)
+    marked = set()
+    for part in _chunks(ids):
+        q = ",".join("?" * len(part))
+        async with _db.execute(
+            f"SELECT DISTINCT user_id FROM joins WHERE guild_id=? AND status IS NULL AND user_id IN ({q})",
+            (guild_id, *part),
+        ) as cur:
+            marked |= {r[0] async for r in cur}
+        await _db.execute(
+            f"UPDATE joins SET status=? WHERE guild_id=? AND status IS NULL AND user_id IN ({q})",
+            (status, guild_id, *part),
+        )
+    await _db.commit()
+    return marked
+
+
+async def pending_ids(guild_id: int, level: str, since: float) -> list:
+    async with _db.execute(
+        "SELECT user_id FROM joins WHERE guild_id=? AND level=? AND ts>=? AND status IS NULL "
+        "GROUP BY user_id ORDER BY MIN(ts)",
+        (guild_id, level, since),
+    ) as cur:
+        return [r[0] async for r in cur]
+
+
+async def join_names(guild_id: int, ids) -> dict:
+    out = {}
+    for part in _chunks(list(ids)):
+        q = ",".join("?" * len(part))
+        async with _db.execute(
+            f"SELECT user_id, name FROM joins WHERE guild_id=? AND user_id IN ({q}) ORDER BY ts",
+            (guild_id, *part),
+        ) as cur:
+            async for r in cur:
+                out[r["user_id"]] = r["name"] or ""
+    return out
+
+
+async def joins_since(guild_id: int, since: float) -> list:
+    async with _db.execute(
+        "SELECT user_id, name, score, level FROM joins WHERE guild_id=? AND ts>=? ORDER BY ts",
+        (guild_id, since),
+    ) as cur:
+        return [dict(r) async for r in cur]
+
+
+# ══════════ الإحصائيات ══════════
+async def stats(guild_id: int, since: float) -> dict:
+    levels = {"low": 0, "medium": 0, "high": 0}
+    async with _db.execute(
+        "SELECT level, COUNT(*) c FROM joins WHERE guild_id=? AND ts>=? GROUP BY level", (guild_id, since)
+    ) as cur:
+        async for r in cur:
+            if r["level"] in levels:
+                levels[r["level"]] = r["c"]
+
+    async with _db.execute(
+        "SELECT COUNT(DISTINCT user_id) FROM joins WHERE guild_id=? AND ts>=? "
+        "AND level IN ('medium','high') AND status IS NULL",
+        (guild_id, since),
+    ) as cur:
+        pending = (await cur.fetchone())[0]
+
+    by_type = {}
+    async with _db.execute(
+        "SELECT type, COUNT(*) c FROM events WHERE guild_id=? AND ts>=? GROUP BY type", (guild_id, since)
+    ) as cur:
+        async for r in cur:
+            by_type[r["type"]] = r["c"]
+
+    mods = []
+    async with _db.execute(
+        "SELECT actor_id, MAX(actor_name) actor_name, COUNT(*) c, "
+        "SUM(type='kick') k, SUM(type='ban') b, SUM(type='approve') a "
+        "FROM events WHERE guild_id=? AND ts>=? AND type IN ('kick','ban','approve') AND actor_id != 0 "
+        "GROUP BY actor_id ORDER BY c DESC LIMIT 5",
+        (guild_id, since),
+    ) as cur:
+        async for r in cur:
+            mods.append(dict(r))
+
+    return {
+        "joins_total": sum(levels.values()),
+        "levels": levels,
+        "pending": pending,
+        "bots": by_type.get("bot_join", 0) + by_type.get("bot_trusted", 0),
+        "bots_trusted": by_type.get("bot_trusted", 0),
+        "kicked": by_type.get("kick", 0),
+        "banned": by_type.get("ban", 0),
+        "approved": by_type.get("approve", 0),
+        "raids": by_type.get("raid", 0),
+        "top_mods": mods,
+    }
+
+
+async def timeseries(guild_id: int, days: int) -> dict:
+    now = datetime.now(timezone.utc)
+    keys = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
+    since = datetime.strptime(keys[0], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+    data = {k: {"joins": 0, "suspicious": 0, "bots": 0, "removed": 0} for k in keys}
+
+    async with _db.execute(
+        "SELECT date(ts,'unixepoch') d, level, COUNT(*) c FROM joins "
+        "WHERE guild_id=? AND ts>=? GROUP BY d, level",
+        (guild_id, since),
+    ) as cur:
+        async for r in cur:
+            if r["d"] in data:
+                data[r["d"]]["joins"] += r["c"]
+                if r["level"] in ("medium", "high"):
+                    data[r["d"]]["suspicious"] += r["c"]
+
+    async with _db.execute(
+        "SELECT date(ts,'unixepoch') d, type, COUNT(*) c FROM events "
+        "WHERE guild_id=? AND ts>=? AND type IN ('bot_join','bot_trusted','kick','ban') GROUP BY d, type",
+        (guild_id, since),
+    ) as cur:
+        async for r in cur:
+            if r["d"] in data:
+                key = "bots" if r["type"].startswith("bot_") else "removed"
+                data[r["d"]][key] += r["c"]
+
+    return {
+        "labels": [k[5:] for k in keys],
+        "joins": [data[k]["joins"] for k in keys],
+        "suspicious": [data[k]["suspicious"] for k in keys],
+        "bots": [data[k]["bots"] for k in keys],
+        "removed": [data[k]["removed"] for k in keys],
+    }
+
+
+# ══════════ مجموعات الهجوم ══════════
+def _raid_row(r) -> dict:
+    return {
+        "id": r["id"], "guild_id": r["guild_id"], "ids": json.loads(r["ids"]),
+        "channel_id": r["channel_id"], "message_id": r["message_id"], "closed": bool(r["closed"]),
+    }
+
+
+async def raid_create(guild_id: int, ids: list, channel_id: int) -> int:
+    cur = await _db.execute(
+        "INSERT INTO raid_groups (guild_id, ids, channel_id, ts) VALUES (?,?,?,?)",
+        (guild_id, json.dumps(ids), channel_id, time.time()),
+    )
+    await _db.commit()
+    return cur.lastrowid
+
+
+async def raid_set_message(raid_id: int, message_id: int):
+    await _db.execute("UPDATE raid_groups SET message_id=? WHERE id=?", (message_id, raid_id))
+    await _db.commit()
+
+
+async def raid_get(raid_id: int):
+    async with _db.execute("SELECT * FROM raid_groups WHERE id=?", (raid_id,)) as cur:
+        r = await cur.fetchone()
+    return _raid_row(r) if r else None
+
+
+async def raid_claim(raid_id: int, guild_id: int):
+    """يقفل المجموعة بشكل ذرّي: يرجعها لأول من يضغط فقط، وغيره يرجع له None"""
+    cur = await _db.execute(
+        "UPDATE raid_groups SET closed=1 WHERE id=? AND guild_id=? AND closed=0", (raid_id, guild_id)
+    )
+    await _db.commit()
+    if cur.rowcount != 1:
+        return None
+    return await raid_get(raid_id)
+
+
+async def raid_add_id(raid_id: int, uid: int):
+    async with _raid_lock:
+        g = await raid_get(raid_id)
+        if not g or g["closed"]:
+            return None
+        if uid not in g["ids"]:
+            g["ids"].append(uid)
+            await _db.execute("UPDATE raid_groups SET ids=? WHERE id=?", (json.dumps(g["ids"]), raid_id))
+            await _db.commit()
+        return g
+
+
+# ══════════ الحجر ══════════
+async def q_save(bot_id: int, guild_id: int, roles: dict):
+    await _db.execute(
+        "INSERT OR REPLACE INTO quarantine (bot_id, guild_id, roles) VALUES (?,?,?)",
+        (bot_id, guild_id, json.dumps(roles)),
+    )
+    await _db.commit()
+
+
+async def q_pop(bot_id: int, guild_id: int):
+    async with _db.execute(
+        "SELECT roles FROM quarantine WHERE bot_id=? AND guild_id=?", (bot_id, guild_id)
+    ) as cur:
+        r = await cur.fetchone()
+    if not r:
+        return None
+    await _db.execute("DELETE FROM quarantine WHERE bot_id=? AND guild_id=?", (bot_id, guild_id))
+    await _db.commit()
+    return json.loads(r["roles"])
+
+
+# ══════════ جلسات الموقع ══════════
+async def session_create(data: dict, ttl: int) -> str:
+    sid = secrets.token_urlsafe(32)
+    await _db.execute(
+        "INSERT INTO sessions (sid, data, expires) VALUES (?,?,?)",
+        (sid, json.dumps(data, ensure_ascii=False), time.time() + ttl),
+    )
+    await _db.commit()
+    return sid
+
+
+async def session_get(sid: str):
+    async with _db.execute("SELECT data, expires FROM sessions WHERE sid=?", (sid,)) as cur:
+        r = await cur.fetchone()
+    if not r:
+        return None
+    if r["expires"] < time.time():
+        await session_delete(sid)
+        return None
+    return json.loads(r["data"])
+
+
+async def session_delete(sid: str):
+    await _db.execute("DELETE FROM sessions WHERE sid=?", (sid,))
+    await _db.commit()

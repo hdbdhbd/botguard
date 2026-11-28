@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}الإعدادات · {{ guild.name }}{% endblock %}
+{% block content %}
+{% include "_guild_header.html" %}
+
+{% if saved %}<div class="alert alert-ok">✅ تم حفظ الإعدادات.</div>{% endif %}
+{% if test == 'ok' %}<div class="alert alert-ok">✅ أُرسلت رسالة التجربة إلى روم التنبيهات.</div>{% endif %}
+{% if test == 'nochannel' %}<div class="alert alert-warn">⚠️ حدد روم التنبيهات واحفظ أولاً.</div>{% endif %}
+{% if test == 'fail' %}<div class="alert alert-danger">❌ ما قدرت أرسل في الروم. تأكد أن عندي View Channel وSend Messages وEmbed Links هناك.</div>{% endif %}
+
+<form method="post" action="/dashboard/{{ guild.id }}/settings" class="settings">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+
+  <section class="card">
+    <h3>📣 التنبيهات</h3>
+    <label class="field">
+      <span>روم التنبيهات</span>
+      <select name="log_channel_id">
+        <option value="">— غير محدد —</option>
+        {% for c in channels %}
+          <option value="{{ c.id }}" {{ 'selected' if c.id == log_channel else '' }}>#{{ c.name }}</option>
+        {% endfor %}
+      </select>
+      <small>هنا توصل تنبيهات البوتات الجديدة والحسابات المشبوهة والهجمات مع أزرار القرار.</small>
+    </label>
+  </section>
+
+  <section class="card">
+    <h3>🛡️ من يقدر يتخذ القرارات</h3>
+    <p class="muted small">مالك السيرفر مخوّل دائماً. المخوّلون يقدرون يستخدمون أزرار القرار وأوامر <code>/bulk</code> و<code>/member</code>.</p>
+    <div class="field">
+      <span>الرتب الإدارية</span>
+      <div class="checklist">
+        {% for r in roles %}
+          <label class="check">
+            <input type="checkbox" name="admin_role_ids" value="{{ r.id }}" {{ 'checked' if r.id in sel_roles else '' }}>
+            <span class="role-dot" {% if r.color %}style="background: {{ r.color }}"{% endif %}></span>{{ r.name }}
+          </label>
+        {% else %}
+          <span class="muted">لا توجد رتب.</span>
+        {% endfor %}
+      </div>
+    </div>
+    <label class="field">
+      <span>أشخاص إضافيون (آيديات)</span>
+      <textarea name="admin_user_ids" rows="3" placeholder="آيدي في كل سطر">{{ admin_users_text }}</textarea>
+    </label>
+    <div class="field">
+      <span>رومات الأوامر المسموحة</span>
+      <div class="checklist">
+        {% for c in channels %}
+          <label class="check">
+            <input type="checkbox" name="command_channel_ids" value="{{ c.id }}" {{ 'checked' if c.id in sel_cmd_channels else '' }}>#{{ c.name }}
+          </label>
+        {% endfor %}
+      </div>
+      <small>إذا ما اخترت شي تشتغل الأوامر العامة (/ping و/help...) في كل الرومات. الإدارة مستثناة دائماً.</small>
+    </div>
+  </section>
+
+  <section class="card">
+    <h3>🤖 مراجعة البوتات الجديدة</h3>
+    <label class="switch">
+      <input type="checkbox" name="auto_quarantine" {{ 'checked' if s.auto_quarantine else '' }}>
+      <span>الحجر التلقائي: سحب الصلاحيات الخطيرة من رتبة البوت الجديد لين تقرر (وتنرجع عند السماح)</span>
+    </label>
+    <label class="field">
+      <span>لو أضاف البوت شخص غير مخوّل</span>
+      <select name="adder_action">
+        <option value="alert" {{ 'selected' if s.adder_action == 'alert' else '' }}>تنبيه فقط</option>
+        <option value="kick_bot" {{ 'selected' if s.adder_action == 'kick_bot' else '' }}>طرد البوت تلقائياً</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>بوتات موثوقة (آيديات): تتسمح تلقائياً بدون تنبيه</span>
+      <textarea name="trusted_bot_ids" rows="3" placeholder="آيدي البوت في كل سطر">{{ trusted_bots_text }}</textarea>
+    </label>
+  </section>
+
+  <section class="card">
+    <h3>🕵️ كشف الحسابات المشبوهة</h3>
+    <label class="switch">
+      <input type="checkbox" name="fake_check_enabled" {{ 'checked' if s.fake_check_enabled else '' }}>
+      <span>تفعيل فحص الأعضاء الجدد</span>
+    </label>
+    <label class="switch">
+      <input type="checkbox" name="ping_for_suspicious" {{ 'checked' if s.ping_for_suspicious else '' }}>
+      <span>منشن المالك مع كل تنبيه مشبوه</span>
+    </label>
+    <div class="grid grid-3">
+      <label class="field"><span>الحساب الجديد (أيام)</span><input type="number" name="new_account_days" min="1" max="90" value="{{ s.new_account_days }}"></label>
+      <label class="field"><span>حد التنبيه (نقاط)</span><input type="number" name="suspicion_threshold" min="1" max="10" value="{{ s.suspicion_threshold }}"></label>
+      <label class="field"><span>حد "عالي الخطورة" (نقاط)</span><input type="number" name="high_score" min="1" max="15" value="{{ s.high_score }}"></label>
+    </div>
+    <small class="muted">قلّل حد التنبيه لو تبي حساسية أعلى.</small>
+  </section>
+
+  <section class="card">
+    <h3>🚨 كشف الهجمات الجماعية</h3>
+    <div class="grid grid-3">
+      <label class="field"><span>عدد الحسابات المشبوهة</span><input type="number" name="raid_count" min="2" max="50" value="{{ s.raid_count }}"></label>
+      <label class="field"><span>خلال (ثانية)</span><input type="number" name="raid_window_seconds" min="30" max="3600" value="{{ s.raid_window_seconds }}"></label>
+      <label class="field"><span>مدة التجميع بعد الهجوم (ثانية)</span><input type="number" name="raid_cooldown_seconds" min="60" max="7200" value="{{ s.raid_cooldown_seconds }}"></label>
+    </div>
+  </section>
+
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">💾 حفظ الإعدادات</button>
+  </div>
+</form>
+
+<form method="post" action="/dashboard/{{ guild.id }}/test" class="mt">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="btn btn-ghost" type="submit">📨 إرسال رسالة تجربة لروم التنبيهات</button>
+</form>
+{% endblock %}

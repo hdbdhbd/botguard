@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}الرئيسية{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>احمِ سيرفرك من البوتات والحسابات الوهمية</h1>
+  <p>{{ site_name }} يراجع كل بوت يدخل سيرفرك، ويكشف الحسابات المشبوهة والهجمات الجماعية، ويعطيك القرار بضغطة زر. ومن لوحة التحكم تضبط كل شي وتتابع الإحصائيات.</p>
+  <div class="hero-actions">
+    {% if user %}
+      <a class="btn btn-primary" href="/dashboard">افتح لوحة التحكم</a>
+    {% else %}
+      <a class="btn btn-primary" href="/login">تسجيل الدخول بديسكورد</a>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ invite_url() }}" target="_blank" rel="noopener">أضف البوت لسيرفرك</a>
+  </div>
+</section>
+
+<section class="grid grid-3 features">
+  <div class="card"><div class="feat-icon">🤖</div><h3>مراجعة البوتات</h3><p>تنبيه فوري بكل بوت جديد مع صلاحياته ومن أضافه، وحجر تلقائي للصلاحيات الخطيرة لين تقرر.</p></div>
+  <div class="card"><div class="feat-icon">🕵️</div><h3>كشف الحسابات الوهمية</h3><p>نظام نقاط يفحص عمر الحساب والصورة والاسم، ويصنّف العضو: سليم، مشبوه، أو عالي الخطورة.</p></div>
+  <div class="card"><div class="feat-icon">🚨</div><h3>كشف الهجمات</h3><p>لو دخلت مجموعة حسابات مشبوهة بوقت قصير يجمعها البوت، وتطردها أو تحظرها كلها بضغطة.</p></div>
+  <div class="card"><div class="feat-icon">📊</div><h3>إحصائيات واضحة</h3><p>كم دخل، كم انطرد وانحظر وانسمح له، ومن اتخذ كل قرار، مع رسم بياني للأيام الأخيرة.</p></div>
+  <div class="card"><div class="feat-icon">⚙️</div><h3>إعدادات لكل سيرفر</h3><p>حدد روم التنبيهات والرتب الإدارية والبوتات الموثوقة وحساسية الفحص من الموقع.</p></div>
+  <div class="card"><div class="feat-icon">🔐</div><h3>صلاحيات محمية</h3><p>تدخل بحساب ديسكورد، ولا يفتح لك إلا السيرفرات اللي عندك فيها Manage Server.</p></div>
+</section>
+{% endblock %}
