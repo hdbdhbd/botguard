@@ -16,6 +16,7 @@ from discord.ext import commands
 
 import assistant
 import db
+import voice
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
 DEV_GUILD_ID = int(os.getenv("DEV_GUILD_ID", "0") or 0)  # اختياري: مزامنة فورية لسيرفر تجربة
@@ -568,6 +569,10 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل المساعد الذكي: {e}")
     try:
+        await voice.setup(bot, is_authorized)  # المحادثة الصوتية (اختياري)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل المحادثة الصوتية: {e}")
+    try:
         if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
             guild = discord.Object(id=DEV_GUILD_ID)
             bot.tree.copy_global_to(guild=guild)
@@ -738,6 +743,7 @@ async def help_cmd(interaction: discord.Interaction):
         ("/bulk", "طرد/حظر/سماح لفئة كاملة (للإدارة)"),
         ("/member", "طرد/حظر/سماح لأشخاص معينين (للإدارة)"),
         ("/ask", "اسأل المساعد الذكي عن الحماية والأحداث (للإدارة)"),
+        ("/voice", "محادثة صوتية مع المساعد في روم صوتي (للإدارة)"),
     ):
         embed.add_field(name=name, value=desc, inline=False)
     await interaction.response.send_message(embed=embed)
