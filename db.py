@@ -13,6 +13,7 @@ import aiosqlite
 
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "botguard.db"))
 RETENTION_DAYS = 180  # البيانات الأقدم من هذي المدة تنحذف تلقائياً عند التشغيل
+AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365") or 365)  # مدة حفظ نسخة سجل التدقيق عندنا
 
 # الإعدادات الافتراضية لأي سيرفر جديد
 DEFAULTS = {
@@ -84,6 +85,29 @@ CREATE TABLE IF NOT EXISTS sessions (
     data TEXT NOT NULL,
     expires REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS audit_events (
+    entry_id INTEGER PRIMARY KEY,
+    guild_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    action TEXT NOT NULL,
+    category TEXT NOT NULL,
+    actor_id INTEGER DEFAULT 0,
+    actor_name TEXT DEFAULT '',
+    target_id INTEGER DEFAULT 0,
+    target_name TEXT DEFAULT '',
+    details TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_audit_g ON audit_events(guild_id, ts);
+CREATE TABLE IF NOT EXISTS audit_cursor (
+    guild_id INTEGER PRIMARY KEY,
+    last_id INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS daily_summaries (
+    guild_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (guild_id, day)
+);
 """
 
 _db = None
@@ -112,6 +136,7 @@ async def init():
     await _db.execute("DELETE FROM joins WHERE ts < ?", (cutoff,))
     await _db.execute("DELETE FROM raid_groups WHERE ts < ?", (cutoff,))
     await _db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+    await _db.execute("DELETE FROM audit_events WHERE ts < ?", (time.time() - AUDIT_RETENTION_DAYS * 86400,))
     await _db.commit()
     async with _db.execute("SELECT guild_id, data FROM guild_settings") as cur:
         async for row in cur:
@@ -426,3 +451,153 @@ async def session_get(sid: str):
 async def session_delete(sid: str):
     await _db.execute("DELETE FROM sessions WHERE sid=?", (sid,))
     await _db.commit()
+
+
+# ══════════ مساعد الذكاء: نسخة سجل التدقيق + الملخصات اليومية ══════════
+async def audit_cursor(guild_id: int) -> int:
+    async with _db.execute("SELECT last_id FROM audit_cursor WHERE guild_id=?", (guild_id,)) as cur:
+        r = await cur.fetchone()
+    return r["last_id"] if r else 0
+
+
+async def audit_set_cursor(guild_id: int, last_id: int):
+    await _db.execute("INSERT OR REPLACE INTO audit_cursor (guild_id, last_id) VALUES (?,?)", (guild_id, last_id))
+    await _db.commit()
+
+
+async def add_audit(rows: list):
+    if not rows:
+        return
+    await _db.executemany(
+        "INSERT OR IGNORE INTO audit_events "
+        "(entry_id, guild_id, ts, action, category, actor_id, actor_name, target_id, target_name, details) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [
+            (r["entry_id"], r["guild_id"], r["ts"], r["action"], r["category"], r.get("actor_id", 0),
+             r.get("actor_name", ""), r.get("target_id", 0), r.get("target_name", ""), r.get("details", ""))
+            for r in rows
+        ],
+    )
+    await _db.commit()
+
+
+async def audit_list(guild_id: int, since: float, category: str = "", limit: int = 40) -> list:
+    where, params = "guild_id=? AND ts>=?", [guild_id, since]
+    if category:
+        where += " AND category=?"
+        params.append(category)
+    async with _db.execute(
+        f"SELECT ts, action, category, actor_id, actor_name, target_id, target_name, details "
+        f"FROM audit_events WHERE {where} ORDER BY ts DESC LIMIT ?",
+        params + [limit],
+    ) as cur:
+        return [dict(r) async for r in cur]
+
+
+async def audit_bounds(guild_id: int) -> dict:
+    async with _db.execute(
+        "SELECT MIN(ts) a, COUNT(*) c FROM audit_events WHERE guild_id=?", (guild_id,)
+    ) as cur:
+        r = await cur.fetchone()
+    return {"first_ts": r["a"], "count": r["c"]}
+
+
+async def events_since(guild_id: int, since: float, types: list = None, limit: int = 40) -> list:
+    where, params = "guild_id=? AND ts>=?", [guild_id, since]
+    if types:
+        where += " AND type IN (%s)" % ",".join("?" * len(types))
+        params += list(types)
+    async with _db.execute(
+        f"SELECT ts, type, target_id, target_name, actor_id, actor_name, level, score, details "
+        f"FROM events WHERE {where} ORDER BY ts DESC, id DESC LIMIT ?",
+        params + [limit],
+    ) as cur:
+        return [dict(r) async for r in cur]
+
+
+async def joins_detail(guild_id: int, since: float, levels: list, limit: int = 40) -> list:
+    q = ",".join("?" * len(levels))
+    async with _db.execute(
+        f"SELECT ts, user_id, name, score, level, status FROM joins "
+        f"WHERE guild_id=? AND ts>=? AND level IN ({q}) ORDER BY ts DESC LIMIT ?",
+        (guild_id, since, *levels, limit),
+    ) as cur:
+        return [dict(r) async for r in cur]
+
+
+async def first_data_ts(guild_id: int):
+    best = None
+    for table in ("joins", "events", "audit_events"):
+        async with _db.execute(f"SELECT MIN(ts) FROM {table} WHERE guild_id=?", (guild_id,)) as cur:
+            v = (await cur.fetchone())[0]
+        if v is not None and (best is None or v < best):
+            best = v
+    return best
+
+
+async def range_data(guild_id: int, start: float, end: float) -> dict:
+    """بيانات فترة محددة (لبناء الملخص اليومي)"""
+    out = {"joins": {"low": 0, "medium": 0, "high": 0}, "events": {}, "audit_by_category": {}, "audit_by_action": {}}
+    async with _db.execute(
+        "SELECT level, COUNT(*) c FROM joins WHERE guild_id=? AND ts>=? AND ts<? GROUP BY level",
+        (guild_id, start, end),
+    ) as cur:
+        async for r in cur:
+            if r["level"] in out["joins"]:
+                out["joins"][r["level"]] = r["c"]
+    async with _db.execute(
+        "SELECT type, COUNT(*) c FROM events WHERE guild_id=? AND ts>=? AND ts<? GROUP BY type",
+        (guild_id, start, end),
+    ) as cur:
+        async for r in cur:
+            out["events"][r["type"]] = r["c"]
+    async with _db.execute(
+        "SELECT category, action, COUNT(*) c FROM audit_events WHERE guild_id=? AND ts>=? AND ts<? "
+        "GROUP BY category, action",
+        (guild_id, start, end),
+    ) as cur:
+        async for r in cur:
+            out["audit_by_category"][r["category"]] = out["audit_by_category"].get(r["category"], 0) + r["c"]
+            out["audit_by_action"][r["action"]] = r["c"]
+
+    async with _db.execute(
+        "SELECT ts, type, target_name, actor_name, level, details FROM events "
+        "WHERE guild_id=? AND ts>=? AND ts<? AND type IN ('bot_join','bot_trusted','kick','ban','raid') "
+        "ORDER BY ts LIMIT 25",
+        (guild_id, start, end),
+    ) as cur:
+        out["notable_events"] = [dict(r) async for r in cur]
+    async with _db.execute(
+        "SELECT ts, action, actor_name, target_name, details FROM audit_events "
+        "WHERE guild_id=? AND ts>=? AND ts<? AND category IN ('bots','integrations','webhooks','roles','server') "
+        "ORDER BY ts LIMIT 25",
+        (guild_id, start, end),
+    ) as cur:
+        out["notable_audit"] = [dict(r) async for r in cur]
+    async with _db.execute(
+        "SELECT MAX(actor_name) actor_name, COUNT(*) c FROM audit_events "
+        "WHERE guild_id=? AND ts>=? AND ts<? AND actor_id != 0 GROUP BY actor_id ORDER BY c DESC LIMIT 5",
+        (guild_id, start, end),
+    ) as cur:
+        out["top_audit_actors"] = [dict(r) async for r in cur]
+    return out
+
+
+async def summary_exists(guild_id: int, day: str) -> bool:
+    async with _db.execute("SELECT 1 FROM daily_summaries WHERE guild_id=? AND day=?", (guild_id, day)) as cur:
+        return await cur.fetchone() is not None
+
+
+async def summary_save(guild_id: int, day: str, data: dict):
+    await _db.execute(
+        "INSERT OR REPLACE INTO daily_summaries (guild_id, day, data) VALUES (?,?,?)",
+        (guild_id, day, json.dumps(data, ensure_ascii=False)),
+    )
+    await _db.commit()
+
+
+async def summaries_list(guild_id: int, days: int) -> list:
+    async with _db.execute(
+        "SELECT day, data FROM daily_summaries WHERE guild_id=? ORDER BY day DESC LIMIT ?", (guild_id, days)
+    ) as cur:
+        return [{"day": r["day"], "data": json.loads(r["data"])} async for r in cur]

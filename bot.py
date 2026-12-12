@@ -14,6 +14,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import assistant
 import db
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
@@ -563,6 +564,10 @@ async def check_suspicious_member(member: discord.Member):
 async def setup_hook():
     bot.add_dynamic_items(DecisionButton, RaidButton)
     try:
+        await assistant.setup(bot, is_authorized)  # المساعد الذكي (معزول، قراءة فقط)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل المساعد الذكي: {e}")
+    try:
         if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
             guild = discord.Object(id=DEV_GUILD_ID)
             bot.tree.copy_global_to(guild=guild)
@@ -732,6 +737,7 @@ async def help_cmd(interaction: discord.Interaction):
         ("/joinstats", "إحصائيات الأعضاء الجدد (للإدارة)"),
         ("/bulk", "طرد/حظر/سماح لفئة كاملة (للإدارة)"),
         ("/member", "طرد/حظر/سماح لأشخاص معينين (للإدارة)"),
+        ("/ask", "اسأل المساعد الذكي عن الحماية والأحداث (للإدارة)"),
     ):
         embed.add_field(name=name, value=desc, inline=False)
     await interaction.response.send_message(embed=embed)
