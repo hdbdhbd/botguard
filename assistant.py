@@ -23,8 +23,14 @@ from discord.ext import tasks
 import db
 
 # ══════════ الإعدادات (من ملف .env) ══════════
-API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+CLAUDE_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("ASSISTANT_MODEL", "claude-sonnet-5-5").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+# المزوّد: ASSISTANT_PROVIDER=gemini أو claude. لو ما انحدد: Claude إذا مفتاحه موجود وإلا جمناي.
+PROVIDER = os.getenv("ASSISTANT_PROVIDER", "").strip().lower() or ("claude" if CLAUDE_KEY else "gemini")
+API_KEY = GEMINI_KEY if PROVIDER == "gemini" else CLAUDE_KEY  # للتوافق مع بقية الملفات (voice.py)
+ACTIVE_MODEL = GEMINI_MODEL if PROVIDER == "gemini" else MODEL
 SYNC_MINUTES = max(2, int(os.getenv("ASSISTANT_SYNC_MINUTES", "10") or 10))
 TZ_HOURS = float(os.getenv("ASSISTANT_TZ_HOURS", "3") or 3)   # 3 = توقيت الخليج
 DAILY_LIMIT = int(os.getenv("ASSISTANT_DAILY_LIMIT", "100") or 100)  # أقصى أسئلة في اليوم لكل سيرفر
@@ -385,7 +391,7 @@ def _system_prompt(guild, voice: bool = False) -> str:
     )
 
 
-async def run_assistant(guild, question: str, voice: bool = False) -> str:
+async def _run_claude(guild, question: str, voice: bool = False) -> str:
     headers = {"x-api-key": API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json"}
     messages = [{"role": "user", "content": question}]
     system = _system_prompt(guild, voice)
@@ -417,6 +423,68 @@ async def run_assistant(guild, question: str, voice: bool = False) -> str:
             text = "".join(b["text"] for b in blocks if b["type"] == "text").strip()
             return text or "ما طلع عندي رد، جرب تعيد السؤال."
     return "ما قدرت أكمل التحليل، جرب سؤال أبسط أو أضيق."
+
+
+def _gemini_tools() -> list:
+    """نفس أدوات القراءة بصيغة جمناي (الأنواع بأحرف كبيرة، وبدون parameters للأدوات الفاضية)."""
+    def conv(schema):
+        out = {k: v for k, v in schema.items() if k != "properties"}
+        out["type"] = str(schema.get("type", "string")).upper()
+        if "properties" in schema:
+            out["properties"] = {k: conv(v) for k, v in schema["properties"].items()}
+        return out
+
+    decls = []
+    for t in TOOLS:
+        d = {"name": t["name"], "description": t["description"]}
+        if t["input_schema"].get("properties"):
+            d["parameters"] = conv(t["input_schema"])
+        decls.append(d)
+    return [{"functionDeclarations": decls}]
+
+
+async def _run_gemini(guild, question: str, voice: bool = False) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    headers = {"x-goog-api-key": GEMINI_KEY, "content-type": "application/json"}
+    base = {
+        "systemInstruction": {"parts": [{"text": _system_prompt(guild, voice)}]},
+        "tools": _gemini_tools(),
+        "generationConfig": {"maxOutputTokens": 2048},
+    }
+    contents = [{"role": "user", "parts": [{"text": question}]}]
+    async with httpx.AsyncClient(timeout=60) as client:
+        for _ in range(6):
+            r = await client.post(url, headers=headers, json={**base, "contents": contents})
+            if r.status_code != 200:
+                raise RuntimeError(f"Gemini API {r.status_code}: {r.text[:200]}")
+            data = r.json()
+            cands = data.get("candidates") or []
+            if not cands:
+                raise RuntimeError(f"Gemini ما رجّع رد: {str(data.get('promptFeedback'))[:150]}")
+            content = cands[0].get("content") or {"role": "model", "parts": []}
+            parts = content.get("parts") or []
+            calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if calls:
+                contents.append(content)  # نرجّعه كما هو (يحافظ على توقيعات التفكير)
+                replies = []
+                for c in calls:
+                    out = await run_tool(guild, c["name"], c.get("args") or {})
+                    try:
+                        payload = {"result": json.loads(out)}
+                    except ValueError:
+                        payload = {"result": out}
+                    replies.append({"functionResponse": {"name": c["name"], "response": payload}})
+                contents.append({"role": "user", "parts": replies})
+                continue
+            text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+            return text or "ما طلع عندي رد، جرب تعيد السؤال."
+    return "ما قدرت أكمل التحليل، جرب سؤال أبسط أو أضيق."
+
+
+async def run_assistant(guild, question: str, voice: bool = False) -> str:
+    if PROVIDER == "gemini":
+        return await _run_gemini(guild, question, voice)
+    return await _run_claude(guild, question, voice)
 
 
 def use_quota(guild_id: int) -> bool:
@@ -476,6 +544,7 @@ async def setup(bot, is_authorized):
         summary_loop.start()
     if API_KEY:
         bot.tree.add_command(ask_cmd)
-        print(f"✅ المساعد الذكي جاهز ({MODEL}) | مزامنة سجل التدقيق كل {SYNC_MINUTES} دقيقة")
+        print(f"✅ المساعد الذكي جاهز ({PROVIDER}: {ACTIVE_MODEL}) | مزامنة سجل التدقيق كل {SYNC_MINUTES} دقيقة")
     else:
-        print("ℹ️ ANTHROPIC_API_KEY غير موجود: أمر /ask مطفّي، لكن مزامنة سجل التدقيق والملخصات شغالة")
+        need = "GEMINI_API_KEY" if PROVIDER == "gemini" else "ANTHROPIC_API_KEY"
+        print(f"ℹ️ {need} غير موجود: أمر /ask مطفّي، لكن مزامنة سجل التدقيق والملخصات شغالة")
