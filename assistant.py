@@ -12,6 +12,7 @@
 import asyncio
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -26,11 +27,15 @@ import db
 CLAUDE_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 MODEL = os.getenv("ASSISTANT_MODEL", "claude-sonnet-5-5").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 # المزوّد: ASSISTANT_PROVIDER=gemini أو claude. لو ما انحدد: Claude إذا مفتاحه موجود وإلا جمناي.
 PROVIDER = os.getenv("ASSISTANT_PROVIDER", "").strip().lower() or ("claude" if CLAUDE_KEY else "gemini")
 API_KEY = GEMINI_KEY if PROVIDER == "gemini" else CLAUDE_KEY  # للتوافق مع بقية الملفات (voice.py)
 ACTIVE_MODEL = GEMINI_MODEL if PROVIDER == "gemini" else MODEL
+# هوية البوت (تتغير من .env لو احتجت)
+DEVELOPER = os.getenv("BOT_DEVELOPER", "MAS").strip()
+HOME_SERVER = os.getenv("SUPPORT_SERVER_NAME", "-STORE | -X").strip()
+SUPPORT_URL = os.getenv("SUPPORT_SERVER_URL", "").strip()
 SYNC_MINUTES = max(2, int(os.getenv("ASSISTANT_SYNC_MINUTES", "10") or 10))
 TZ_HOURS = float(os.getenv("ASSISTANT_TZ_HOURS", "3") or 3)   # 3 = توقيت الخليج
 DAILY_LIMIT = int(os.getenv("ASSISTANT_DAILY_LIMIT", "100") or 100)  # أقصى أسئلة في اليوم لكل سيرفر
@@ -381,6 +386,10 @@ def _system_prompt(guild, voice: bool = False) -> str:
         f"السيرفر: {guild.name}. الوقت الآن: {now} (UTC+{TZ_HOURS:g}).\n\n"
         "القواعد:\n"
         "- جاوب بلغة السائل وبشكل مختصر ومباشر (لهجة خليجية بسيطة لو يكتب عربي).\n"
+        f"- هويتك: أنت المساعد الذكي لبوت -X-. مطوّر البوت شخص اسمه {DEVELOPER}، والسيرفر الرسمي للبوت (سيرفر البوت) اسمه {HOME_SERVER}. "
+        "لو سألك أحد عن مطوّرك أو مين سوّاك أو وين سيرفر البوت جاوب بهذا. "
+        f"ولو سألوا عن النموذج اللي يشغّلك قل بصراحة إنك تعتمد على نموذج ذكاء اصطناعي من {'Google (Gemini)' if PROVIDER == 'gemini' else 'Anthropic (Claude)'}، "
+        "ولا تدّعي إنك ابتكرت النموذج نفسه: المطوّر هو اللي بنى البوت وربطه.\n"
         "- اعتمد على بيانات الأدوات فقط في أي أرقام أو أحداث؛ لا تخترع. لو البيانات ناقصة أو ما فيه أحداث قل كذا بوضوح.\n"
         "- للأسئلة عن فكرة البوت وطريقة عمله جاوب من الوصف أدناه. لتشخيص خلل استخدم get_bot_health و get_protection_settings وقارنهم بالوصف.\n"
         "- أنت للقراءة فقط: ما تقدر تطرد أو تحظر أو تغيّر إعدادات. لو طلبوا إجراء وجّههم لأوامر /member و /bulk أو لوحة التحكم.\n"
@@ -443,8 +452,43 @@ def _gemini_tools() -> list:
     return [{"functionDeclarations": decls}]
 
 
+_gm = {"name": None}  # النموذج اللي اخترناه تلقائياً لو الافتراضي انسحب
+_GM_SKIP = ("image", "tts", "embedding", "live", "audio", "robotics", "computer", "preview", "exp", "vision")
+
+
+def _pick_gemini_model(models: list):
+    """يختار أحدث Flash-Lite ثم Flash من قائمة جوجل (يتجاهل التجريبي والصور والصوت)."""
+    best = None
+    for m in models:
+        name = str(m.get("name", "")).removeprefix("models/")
+        if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+            continue
+        if not name.startswith("gemini-") or any(x in name for x in _GM_SKIP):
+            continue
+        v = re.match(r"gemini-(\d+(?:\.\d+)?)-", name)
+        tier = 2 if "flash-lite" in name else 1 if "flash" in name else 0
+        if not v or tier == 0:
+            continue
+        key = (tier, float(v.group(1)))
+        if best is None or key > best[0]:
+            best = (key, name)
+    return best[1] if best else None
+
+
+async def _gemini_discover(client):
+    r = await client.get("https://generativelanguage.googleapis.com/v1beta/models",
+                         params={"pageSize": 200}, headers={"x-goog-api-key": GEMINI_KEY})
+    if r.status_code != 200:
+        return None
+    return _pick_gemini_model(r.json().get("models", []))
+
+
 async def _run_gemini(guild, question: str, voice: bool = False) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    def url_for(model):
+        return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    model = _gm["name"] or GEMINI_MODEL
+    rediscovered = False
     headers = {"x-goog-api-key": GEMINI_KEY, "content-type": "application/json"}
     base = {
         "systemInstruction": {"parts": [{"text": _system_prompt(guild, voice)}]},
@@ -454,7 +498,14 @@ async def _run_gemini(guild, question: str, voice: bool = False) -> str:
     contents = [{"role": "user", "parts": [{"text": question}]}]
     async with httpx.AsyncClient(timeout=60) as client:
         for _ in range(6):
-            r = await client.post(url, headers=headers, json={**base, "contents": contents})
+            r = await client.post(url_for(model), headers=headers, json={**base, "contents": contents})
+            if r.status_code == 404 and not rediscovered:  # النموذج انسحب: نختار غيره تلقائياً
+                rediscovered = True
+                picked = await _gemini_discover(client)
+                if picked and picked != model:
+                    print(f"ℹ️ [المساعد] النموذج {model} غير متاح، أستخدم {picked}")
+                    model = _gm["name"] = picked
+                    continue
             if r.status_code != 200:
                 raise RuntimeError(f"Gemini API {r.status_code}: {r.text[:200]}")
             data = r.json()

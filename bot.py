@@ -738,6 +738,7 @@ async def help_cmd(interaction: discord.Interaction):
         ("/botinfo", "معلومات عن البوت"),
         ("/serverinfo", "معلومات عن السيرفر"),
         ("/dashboard", "رابط لوحة التحكم (للإدارة)"),
+        ("/links", "رابط سيرفر البوت ولوحة التحكم"),
         ("/setlog", "تحديد روم التنبيهات (للإدارة)"),
         ("/joinstats", "إحصائيات الأعضاء الجدد (للإدارة)"),
         ("/bulk", "طرد/حظر/سماح لفئة كاملة (للإدارة)"),
@@ -795,6 +796,38 @@ async def dashboard_cmd(interaction: discord.Interaction):
         return
     await interaction.response.send_message(
         f"🖥️ لوحة التحكم: {BASE_URL}/dashboard/{interaction.guild_id}", ephemeral=True
+    )
+
+
+def _is_public_url(url: str) -> bool:
+    return not any(h in url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+
+
+@bot.tree.command(name="links", description="روابط لوحة التحكم وسيرفر البوت الرسمي")
+@app_commands.guild_only()
+async def links_cmd(interaction: discord.Interaction):
+    embed = discord.Embed(title="🔗 روابط -X-", color=discord.Color.purple())
+    embed.description = f"👨‍💻 مطوّر البوت: **{assistant.DEVELOPER}**"
+    view = discord.ui.View()
+    if assistant.SUPPORT_URL:
+        embed.add_field(name="🏠 سيرفر البوت", value=f"**{assistant.HOME_SERVER}**", inline=False)
+        view.add_item(discord.ui.Button(
+            label=f"سيرفر {assistant.HOME_SERVER}"[:80], style=discord.ButtonStyle.link, url=assistant.SUPPORT_URL))
+    else:
+        embed.add_field(name="🏠 سيرفر البوت", value=f"**{assistant.HOME_SERVER}**\n(رابط الدعوة غير مضاف بعد)", inline=False)
+    if can_configure(interaction.user):
+        dash = f"{BASE_URL}/dashboard/{interaction.guild_id}"
+        if _is_public_url(BASE_URL):
+            embed.add_field(name="🖥️ لوحة التحكم", value="للإدارة فقط", inline=False)
+            view.add_item(discord.ui.Button(label="لوحة التحكم", style=discord.ButtonStyle.link, url=dash))
+        else:
+            embed.add_field(
+                name="🖥️ لوحة التحكم",
+                value=f"{dash}\n⚠️ الرابط محلي ويفتح من جهاز البوت فقط (غيّر BASE_URL لرابط عام).",
+                inline=False,
+            )
+    await interaction.response.send_message(
+        embed=embed, view=view if view.children else discord.utils.MISSING, ephemeral=True
     )
 
 
