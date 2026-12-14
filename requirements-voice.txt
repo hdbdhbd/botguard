@@ -1,2 +1,3 @@
 discord-voice-reception
 edge-tts
+PyNaCl
