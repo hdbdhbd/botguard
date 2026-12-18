@@ -3,6 +3,10 @@
 {% block content %}
 {% include "_guild_header.html" %}
 
+{% if grant %}
+<div class="alert alert-warn">🔑 أنت تعدّل بإذن مؤقت من مالك السيرفر (تذكرة <a href="/support/{{ grant.id }}">#{{ grant.id }}</a>{% if grant.grant_expires %}، ينتهي <time data-ts="{{ grant.grant_expires }}"></time>{% else %}، لين تنتهي التذكرة{% endif %}). كل تعديل ينسجل ويوصل مالك السيرفر. الرتب الإدارية والأشخاص المخوّلون مقفولين.</div>
+{% endif %}
+
 {% if saved %}<div class="alert alert-ok">✅ تم حفظ الإعدادات.</div>{% endif %}
 {% if test == 'ok' %}<div class="alert alert-ok">✅ أُرسلت رسالة التجربة إلى روم التنبيهات.</div>{% endif %}
 {% if test == 'nochannel' %}<div class="alert alert-warn">⚠️ حدد روم التنبيهات واحفظ أولاً.</div>{% endif %}
@@ -33,7 +37,7 @@
       <div class="checklist">
         {% for r in roles %}
           <label class="check">
-            <input type="checkbox" name="admin_role_ids" value="{{ r.id }}" {{ 'checked' if r.id in sel_roles else '' }}>
+            <input type="checkbox" name="admin_role_ids" value="{{ r.id }}" {{ 'checked' if r.id in sel_roles else '' }} {{ 'disabled' if locked else '' }}>
             <span class="role-dot" {% if r.color %}style="background: {{ r.color }}"{% endif %}></span>{{ r.name }}
           </label>
         {% else %}
@@ -43,7 +47,7 @@
     </div>
     <label class="field">
       <span>أشخاص إضافيون (آيديات)</span>
-      <textarea name="admin_user_ids" rows="3" placeholder="آيدي في كل سطر">{{ admin_users_text }}</textarea>
+      <textarea name="admin_user_ids" rows="3" {{ 'disabled' if locked else '' }} placeholder="آيدي في كل سطر">{{ admin_users_text }}</textarea>
     </label>
     <div class="field">
       <span>رومات الأوامر المسموحة</span>
@@ -113,4 +117,23 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="btn btn-ghost" type="submit">📨 إرسال رسالة تجربة لروم التنبيهات</button>
 </form>
+
+{% if changes %}
+<section class="card mt">
+  <h3>🧾 آخر التعديلات على الإعدادات</h3>
+  <div class="table-wrap"><table class="table compact">
+    <thead><tr><th>من</th><th>الإعداد</th><th>التغيير</th><th>الوقت</th></tr></thead>
+    <tbody>
+    {% for c in changes %}
+      <tr>
+        <td>{{ c.actor_name or c.actor_id }}{% if c.via == 'dev' %} <span class="pill pill-medium">مطوّر</span>{% endif %}</td>
+        <td>{{ c.field }}</td>
+        <td class="details">{{ c.old }} ← {{ c.new }}</td>
+        <td class="nowrap"><time data-ts="{{ c.ts }}"></time></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+{% endif %}
 {% endblock %}

@@ -102,6 +102,56 @@ CREATE TABLE IF NOT EXISTS audit_cursor (
     guild_id INTEGER PRIMARY KEY,
     last_id INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS developers (
+    user_id INTEGER PRIMARY KEY,
+    name TEXT DEFAULT '',
+    added_by INTEGER DEFAULT 0,
+    ts REAL
+);
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    guild_name TEXT DEFAULT '',
+    opener_id INTEGER NOT NULL,
+    opener_name TEXT DEFAULT '',
+    category TEXT DEFAULT 'other',
+    subject TEXT NOT NULL,
+    status TEXT DEFAULT 'open',            -- open | claimed | solved | closed
+    assignee_id INTEGER DEFAULT 0,
+    assignee_name TEXT DEFAULT '',
+    created REAL NOT NULL,
+    updated REAL NOT NULL,
+    closed_ts REAL DEFAULT 0,
+    health TEXT DEFAULT '[]',
+    grant_status TEXT DEFAULT 'none',      -- none | requested | active | revoked | expired
+    grant_expires REAL DEFAULT 0,          -- 0 = لين تنتهي التذكرة
+    grant_by INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_tickets_g ON tickets(guild_id, status);
+CREATE INDEX IF NOT EXISTS ix_tickets_s ON tickets(status, updated);
+CREATE TABLE IF NOT EXISTS ticket_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    author_id INTEGER DEFAULT 0,
+    author_name TEXT DEFAULT '',
+    role TEXT NOT NULL,                    -- owner | staff | dev | system
+    body TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_tm_t ON ticket_messages(ticket_id, id);
+CREATE TABLE IF NOT EXISTS config_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    ts REAL NOT NULL,
+    actor_id INTEGER DEFAULT 0,
+    actor_name TEXT DEFAULT '',
+    ticket_id INTEGER DEFAULT 0,
+    via TEXT DEFAULT '',                   -- manager | dev
+    field TEXT NOT NULL,
+    old TEXT DEFAULT '',
+    new TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_cc_g ON config_changes(guild_id, ts);
 CREATE TABLE IF NOT EXISTS daily_summaries (
     guild_id INTEGER NOT NULL,
     day TEXT NOT NULL,
@@ -111,6 +161,7 @@ CREATE TABLE IF NOT EXISTS daily_summaries (
 """
 
 _db = None
+_dev_ids = set()            # المطورين المضافين من لوحة المطورين (كاش)
 _stored = {}                 # guild_id -> الإعدادات المحفوظة (كاش في الذاكرة)
 _raid_lock = asyncio.Lock()
 
@@ -138,6 +189,8 @@ async def init():
     await _db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
     await _db.execute("DELETE FROM audit_events WHERE ts < ?", (time.time() - AUDIT_RETENTION_DAYS * 86400,))
     await _db.commit()
+    async with _db.execute("SELECT user_id FROM developers") as cur:
+        _dev_ids.update([r[0] async for r in cur])
     async with _db.execute("SELECT guild_id, data FROM guild_settings") as cur:
         async for row in cur:
             try:
@@ -601,3 +654,162 @@ async def summaries_list(guild_id: int, days: int) -> list:
         "SELECT day, data FROM daily_summaries WHERE guild_id=? ORDER BY day DESC LIMIT ?", (guild_id, days)
     ) as cur:
         return [{"day": r["day"], "data": json.loads(r["data"])} async for r in cur]
+
+
+# ══════════ المطورون + نظام التذاكر (طلب المساعدة) ══════════
+OPEN_STATUSES = ("open", "claimed", "solved")
+_TICKET_COLS = {"status", "assignee_id", "assignee_name", "closed_ts", "grant_status", "grant_expires", "grant_by", "subject"}
+
+
+def dev_ids() -> set:
+    return set(_dev_ids)
+
+
+async def dev_list() -> list:
+    async with _db.execute("SELECT * FROM developers ORDER BY ts") as cur:
+        return [dict(r) async for r in cur]
+
+
+async def dev_add(user_id: int, name: str, added_by: int):
+    await _db.execute(
+        "INSERT OR REPLACE INTO developers (user_id, name, added_by, ts) VALUES (?,?,?,?)",
+        (user_id, name, added_by, time.time()),
+    )
+    await _db.commit()
+    _dev_ids.add(user_id)
+
+
+async def dev_remove(user_id: int):
+    await _db.execute("DELETE FROM developers WHERE user_id=?", (user_id,))
+    await _db.commit()
+    _dev_ids.discard(user_id)
+
+
+def _ticket_row(r) -> dict:
+    d = dict(r)
+    try:
+        d["health"] = json.loads(d.get("health") or "[]")
+    except json.JSONDecodeError:
+        d["health"] = []
+    return d
+
+
+async def ticket_create(guild_id: int, guild_name: str, opener_id: int, opener_name: str,
+                        category: str, subject: str, health: list) -> int:
+    now = time.time()
+    cur = await _db.execute(
+        "INSERT INTO tickets (guild_id, guild_name, opener_id, opener_name, category, subject, created, updated, health) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (guild_id, guild_name, opener_id, opener_name, category, subject, now, now,
+         json.dumps(health, ensure_ascii=False)),
+    )
+    await _db.commit()
+    return cur.lastrowid
+
+
+async def ticket_get(tid: int):
+    async with _db.execute("SELECT * FROM tickets WHERE id=?", (tid,)) as cur:
+        r = await cur.fetchone()
+    return _ticket_row(r) if r else None
+
+
+async def tickets_list(guild_id: int = 0, statuses=None, assignee_id: int = 0, limit: int = 100) -> list:
+    where, params = ["1=1"], []
+    if guild_id:
+        where.append("guild_id=?")
+        params.append(guild_id)
+    if statuses:
+        where.append("status IN (%s)" % ",".join("?" * len(statuses)))
+        params += list(statuses)
+    if assignee_id:
+        where.append("assignee_id=?")
+        params.append(assignee_id)
+    async with _db.execute(
+        f"SELECT * FROM tickets WHERE {' AND '.join(where)} ORDER BY updated DESC LIMIT ?", params + [limit]
+    ) as cur:
+        return [_ticket_row(r) async for r in cur]
+
+
+async def ticket_count_open(guild_id: int) -> int:
+    async with _db.execute(
+        "SELECT COUNT(*) FROM tickets WHERE guild_id=? AND status IN ('open','claimed','solved')", (guild_id,)
+    ) as cur:
+        return (await cur.fetchone())[0]
+
+
+async def ticket_update(tid: int, **fields):
+    fields = {k: v for k, v in fields.items() if k in _TICKET_COLS}
+    fields["updated"] = time.time()
+    sets = ", ".join(f"{k}=?" for k in fields)
+    await _db.execute(f"UPDATE tickets SET {sets} WHERE id=?", list(fields.values()) + [tid])
+    await _db.commit()
+
+
+async def ticket_claim(tid: int, dev_id: int, dev_name: str) -> bool:
+    """استلام ذرّي: أول مطور يضغط فقط ياخذ التذكرة"""
+    cur = await _db.execute(
+        "UPDATE tickets SET status='claimed', assignee_id=?, assignee_name=?, updated=? "
+        "WHERE id=? AND status='open' AND assignee_id=0",
+        (dev_id, dev_name, time.time(), tid),
+    )
+    await _db.commit()
+    return cur.rowcount == 1
+
+
+async def msg_add(tid: int, author_id: int, author_name: str, role: str, body: str) -> int:
+    now = time.time()
+    cur = await _db.execute(
+        "INSERT INTO ticket_messages (ticket_id, ts, author_id, author_name, role, body) VALUES (?,?,?,?,?,?)",
+        (tid, now, author_id, author_name, role, body),
+    )
+    await _db.execute("UPDATE tickets SET updated=? WHERE id=?", (now, tid))
+    await _db.commit()
+    return cur.lastrowid
+
+
+async def msgs_list(tid: int, after: int = 0, limit: int = 300) -> list:
+    async with _db.execute(
+        "SELECT * FROM ticket_messages WHERE ticket_id=? AND id>? ORDER BY id LIMIT ?", (tid, after, limit)
+    ) as cur:
+        return [dict(r) async for r in cur]
+
+
+async def msg_count(tid: int) -> int:
+    async with _db.execute("SELECT COUNT(*) FROM ticket_messages WHERE ticket_id=?", (tid,)) as cur:
+        return (await cur.fetchone())[0]
+
+
+async def active_grant(guild_id: int, dev_id: int):
+    """إذن التعديل الساري: المطور هو المستلم، والمالك وافق، والمدة ما انتهت، والتذكرة مو مغلقة"""
+    async with _db.execute(
+        "SELECT * FROM tickets WHERE guild_id=? AND assignee_id=? AND grant_status='active' "
+        "AND status IN ('open','claimed','solved') AND (grant_expires=0 OR grant_expires>?) "
+        "ORDER BY updated DESC LIMIT 1",
+        (guild_id, dev_id, time.time()),
+    ) as cur:
+        r = await cur.fetchone()
+    return _ticket_row(r) if r else None
+
+
+async def change_add(rows: list):
+    if not rows:
+        return
+    now = time.time()
+    await _db.executemany(
+        "INSERT INTO config_changes (guild_id, ts, actor_id, actor_name, ticket_id, via, field, old, new) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        [(r["guild_id"], now, r.get("actor_id", 0), r.get("actor_name", ""), r.get("ticket_id", 0),
+          r.get("via", ""), r["field"], r.get("old", ""), r.get("new", "")) for r in rows],
+    )
+    await _db.commit()
+
+
+async def changes_list(guild_id: int, limit: int = 10, ticket_id: int = 0) -> list:
+    where, params = "guild_id=?", [guild_id]
+    if ticket_id:
+        where += " AND ticket_id=?"
+        params.append(ticket_id)
+    async with _db.execute(
+        f"SELECT * FROM config_changes WHERE {where} ORDER BY id DESC LIMIT ?", params + [limit]
+    ) as cur:
+        return [dict(r) async for r in cur]

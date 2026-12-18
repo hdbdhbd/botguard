@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% set roles = {'owner': 'مالك السيرفر', 'staff': 'إدارة السيرفر', 'dev': 'مطوّر'} %}
+{% block title %}تذكرة #{{ t.id }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <h1 class="page-title">#{{ t.id }} · {{ t.subject }}</h1>
+    <div class="muted small">{{ t.guild_name }} · {{ categories.get(t.category, '') }}</div>
+  </div>
+  <span class="pill tk-{{ t.status }}" id="st">{{ statuses[t.status] }}</span>
+</div>
+<div id="stale" class="alert alert-warn" hidden>تغيّرت حالة التذكرة. <a href="">حدّث الصفحة</a></div>
+
+<div class="ticket-grid">
+  <section class="card chat">
+    <div class="msgs" id="msgs" aria-live="polite">
+      {% for m in msgs %}
+      <div class="msg msg-{{ m.role }}" data-id="{{ m.id }}">
+        {% if m.role != 'system' %}<div class="msg-head"><b>{{ m.author_name }}</b> <span class="pill pill-{{ 'high' if m.role == 'dev' else 'low' }}">{{ roles[m.role] }}</span> <time data-ts="{{ m.ts }}"></time></div>{% endif %}
+        <div class="msg-body">{{ m.body }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% if t.status != 'closed' %}
+    <form id="f" method="post" action="/support/{{ t.id }}/message" class="chat-form">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <textarea name="body" id="body" rows="2" maxlength="2000" required placeholder="اكتب رسالتك... (Ctrl+Enter للإرسال)"></textarea>
+      <button class="btn btn-primary" type="submit" id="send">إرسال</button>
+    </form>
+    <div class="muted small" id="err"></div>
+    {% else %}
+    <p class="muted">التذكرة مغلقة.</p>
+    {% endif %}
+  </section>
+
+  <aside class="side">
+    <div class="card">
+      <h3>التفاصيل</h3>
+      <div class="muted small">فتحها: <b>{{ t.opener_name }}</b></div>
+      <div class="muted small">المطوّر: <b>{{ t.assignee_name or 'بانتظار مطوّر' }}</b></div>
+      <div class="muted small">تاريخ الفتح: <time data-ts="{{ t.created }}"></time></div>
+      {% if role == 'dev' and guild %}<div class="muted small">الأعضاء: {{ guild.member_count }} · حالة البوت الحين: {{ {'ok': '● سليم', 'warn': '▲ تنبيه', 'bad': '■ فيه مشكلة'}[live] }}</div>{% endif %}
+    </div>
+
+    {% macro act(name, label, cls='btn-ghost', ask='') %}
+    <form method="post" action="/support/{{ t.id }}/action" {% if ask %}onsubmit="return confirm('{{ ask }}')"{% endif %}>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ name }}">
+      <button class="btn {{ cls }} btn-block" type="submit">{{ label }}</button>
+    </form>
+    {% endmacro %}
+
+    <div class="card">
+      <h3>إجراءات</h3>
+      <div class="acts">
+        {% if role == 'dev' and t.status == 'open' %}{{ act('claim', '🔧 استلام التذكرة', 'btn-primary') }}{% endif %}
+        {% if is_assignee and t.status != 'closed' %}
+          {% if t.status == 'claimed' %}{{ act('solve', '🟢 تم الحل') }}{% endif %}
+          {% if t.status == 'claimed' and t.grant_status in ['none', 'revoked', 'expired'] %}{{ act('request_grant', '🔑 اطلب إذن تعديل الإعدادات', 'btn-primary') }}{% endif %}
+          {{ act('release', '↩️ تخلَّ عن التذكرة', 'btn-ghost', 'ترجع التذكرة بانتظار مطوّر ويُسحب أي إذن. متأكد؟') }}
+        {% elif role == 'dev' and t.assignee_id and t.status != 'closed' %}
+          <p class="muted small">مستلمة من {{ t.assignee_name }}.</p>
+        {% endif %}
+        {% if t.status != 'closed' %}{{ act('close', '⚫ إغلاق التذكرة', 'btn-ghost', 'تنقفل التذكرة وينسحب أي إذن تعديل. متأكد؟') }}{% endif %}
+        {% if t.status in ['closed', 'solved'] %}{{ act('reopen', '🔄 إعادة فتح') }}{% endif %}
+      </div>
+    </div>
+
+    {% if t.grant_status == 'requested' %}
+    <div class="card grant">
+      <h3>🔑 طلب إذن تعديل</h3>
+      <p class="small">المطوّر <b>{{ t.assignee_name }}</b> يطلب تعديل إعدادات البوت في هذا السيرفر.</p>
+      <p class="muted small"><b>يقدر:</b> يغيّر إعدادات البوت (روم التنبيهات، الحساسية، الحجر...).<br><b>ما يقدر:</b> يغيّر من يملك صلاحية القرارات، أو يشوف السجل والإحصائيات، أو يعطي نفسه أي صلاحية في ديسكورد. كل تعديل ينسجل ويوصلك.</p>
+      {% if is_owner %}
+      <form method="post" action="/support/{{ t.id }}/action" class="acts">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="field"><span>المدة</span>
+          <select name="duration">{% for k, v in grant_options.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+        </label>
+        <button class="btn btn-primary btn-block" name="action" value="approve_grant" type="submit">✅ موافقة</button>
+        <button class="btn btn-ghost btn-block" name="action" value="deny_grant" type="submit">⛔ رفض</button>
+      </form>
+      {% else %}
+      <p class="muted small">القرار لمالك السيرفر فقط.</p>
+      {% endif %}
+    </div>
+    {% elif t.grant_status == 'active' %}
+    <div class="card grant">
+      <h3>🔓 إذن التعديل ساري</h3>
+      <p class="muted small">{% if t.grant_expires %}ينتهي <time data-ts="{{ t.grant_expires }}"></time>{% else %}لين تنتهي التذكرة{% endif %}</p>
+      {% if is_assignee %}<a class="btn btn-primary btn-block" href="/dashboard/{{ t.guild_id }}/settings">فتح إعدادات السيرفر</a>{% endif %}
+      {% if is_owner or is_assignee %}{{ act('revoke_grant', '🔒 سحب الإذن', 'btn-ghost', 'ينسحب الإذن فوراً. متأكد؟') }}{% endif %}
+    </div>
+    {% endif %}
+
+    <div class="card">
+      <h3>فحص البوت (وقت فتح التذكرة)</h3>
+      <ul class="hl">
+        {% set mark = {'ok': '●', 'warn': '▲', 'bad': '■', 'info': '○'} %}
+        {% for sev, text in t.health %}<li class="hl-{{ sev }}"><span aria-hidden="true">{{ mark.get(sev, '○') }}</span> {{ text }}</li>{% endfor %}
+      </ul>
+    </div>
+
+    {% if changes %}
+    <div class="card">
+      <h3>🧾 تعديلات هذي التذكرة</h3>
+      <ul class="hl">{% for c in changes %}<li>{{ c.actor_name }}: {{ c.field }} ({{ c.old }} ← {{ c.new }})</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var box = document.getElementById('msgs'), tid = {{ t.id }};
+  var last = {{ msgs[-1].id if msgs else 0 }};
+  var state = "{{ t.status }}|{{ t.grant_status }}|{{ t.assignee_id }}";
+  var ROLE = {owner: 'مالك السيرفر', staff: 'إدارة السيرفر', dev: 'مطوّر'};
+  function toEnd() { box.scrollTop = box.scrollHeight; }
+  toEnd();
+  function el(t, c, txt) { var e = document.createElement(t); if (c) e.className = c; if (txt) e.textContent = txt; return e; }
+  function add(m) {
+    if (m.id <= last) return;
+    last = m.id;
+    var d = el('div', 'msg msg-' + m.role); d.dataset.id = m.id;
+    if (m.role !== 'system') {
+      var h = el('div', 'msg-head');
+      h.append(el('b', '', m.name), ' ', el('span', 'pill pill-' + (m.role === 'dev' ? 'high' : 'low'), ROLE[m.role] || ''), ' ',
+        el('time', '', new Date(m.ts * 1000).toLocaleString('ar', {dateStyle: 'medium', timeStyle: 'short'})));
+      d.append(h);
+    }
+    d.append(el('div', 'msg-body', m.body));
+    box.append(d); toEnd();
+  }
+  var body = document.getElementById('body'), f = document.getElementById('f');
+  async function poll() {
+    try {
+      var r = await fetch('/support/' + tid + '/messages?after=' + last, {cache: 'no-store'});
+      if (!r.ok) return;
+      var j = await r.json();
+      j.messages.forEach(add);
+      if (j.state !== state) {
+        if (body && body.value.trim()) document.getElementById('stale').hidden = false;
+        else location.reload();
+      }
+    } catch (e) {}
+  }
+  setInterval(poll, 4000);
+  if (f) {
+    f.addEventListener('submit', async function (ev) {
+      ev.preventDefault();
+      var btn = document.getElementById('send'), err = document.getElementById('err');
+      btn.disabled = true; err.textContent = '';
+      try {
+        var r = await fetch(f.action, {method: 'POST', body: new FormData(f), headers: {Accept: 'application/json'}});
+        var j = null; try { j = await r.json(); } catch (e) {}
+        if (r.ok && j && j.ok) { body.value = ''; await poll(); }
+        else err.textContent = (j && j.error) || 'تعذر إرسال الرسالة، حدّث الصفحة وجرب مرة ثانية.';
+      } catch (e) { err.textContent = 'تعذر الاتصال.'; }
+      btn.disabled = false; body.focus();
+    });
+    body.addEventListener('keydown', function (e) { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) f.requestSubmit(); });
+  }
+})();
+</script>
+{% endblock %}

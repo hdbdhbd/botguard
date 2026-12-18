@@ -573,6 +573,11 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل المحادثة الصوتية: {e}")
     try:
+        import devstats  # إحصائيات المطورين + أمر /dev (لوحة المطورين في الموقع)
+        await devstats.setup(bot)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل إحصائيات المطورين: {e}")
+    try:
         if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
             guild = discord.Object(id=DEV_GUILD_ID)
             bot.tree.copy_global_to(guild=guild)

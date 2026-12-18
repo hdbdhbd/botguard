@@ -11,8 +11,11 @@
     </div>
   </div>
   <nav class="tabs">
+    {% if not grant %}
     <a class="{{ 'active' if tab == 'overview' else '' }}" href="/dashboard/{{ guild.id }}">📊 نظرة عامة</a>
     <a class="{{ 'active' if tab == 'activity' else '' }}" href="/dashboard/{{ guild.id }}/activity">📜 السجل</a>
+    {% endif %}
     <a class="{{ 'active' if tab == 'settings' else '' }}" href="/dashboard/{{ guild.id }}/settings">⚙️ الإعدادات</a>
+    {% if not grant %}<a class="{{ 'active' if tab == 'support' else '' }}" href="/dashboard/{{ guild.id }}/support">🆘 المساعدة</a>{% endif %}
   </nav>
 </div>

@@ -7,6 +7,7 @@
 {% for w in warnings %}
 <div class="alert alert-warn">⚠️ {{ w }}{% if loop.first or 'روم' in w or 'رتبة' in w %} <a href="/dashboard/{{ guild.id }}/settings">فتح الإعدادات</a>{% endif %}</div>
 {% endfor %}
+{% if warnings %}<p class="muted small">محتاج مساعدة في حل هذي المشاكل؟ <a href="/dashboard/{{ guild.id }}/support">اطلب مساعدة المطورين</a>.</p>{% endif %}
 
 <div class="toolbar">
   <h2>الإحصائيات</h2>

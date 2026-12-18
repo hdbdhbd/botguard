@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}المساعدة · {{ guild.name }}{% endblock %}
+{% block content %}
+{% include "_guild_header.html" %}
+
+{% if err == 'short' %}<div class="alert alert-warn">اكتب عنواناً واضحاً (3 أحرف على الأقل) ووصفاً للمشكلة (10 أحرف على الأقل).</div>{% endif %}
+{% if err == 'limit' %}<div class="alert alert-warn">عندكم {{ max_open }} تذاكر مفتوحة. أغلق وحدة منها أول ثم افتح جديدة.</div>{% endif %}
+
+<div class="grid grid-2 mt">
+  <section class="card">
+    <h3>🆘 اطلب مساعدة من المطورين</h3>
+    <p class="muted small">يوصل المطورين إشعار، ويستلم التذكرة أول مطوّر متاح ويكلمك هنا. البوت يرفق تلقائياً فحص صلاحياته في سيرفرك. المطوّر ما يعدّل أي إعداد إلا بموافقة <b>مالك السيرفر</b> وبمدة محددة.</p>
+    <form method="post" action="/dashboard/{{ guild.id }}/support" class="settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="field"><span>نوع المشكلة</span>
+        <select name="category">
+          {% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="field"><span>العنوان</span><input type="text" name="subject" maxlength="100" required placeholder="مثلاً: التنبيهات ما توصل روم اللوجات"></label>
+      <label class="field"><span>وصف المشكلة</span><textarea name="body" rows="5" maxlength="2000" required placeholder="وش صار؟ وش كنت تتوقع؟ من متى بدأت؟"></textarea></label>
+      <button class="btn btn-primary" type="submit">إرسال الطلب</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h3>تذاكر السيرفر</h3>
+    {% if tickets %}
+    <ul class="tk-list">
+      {% for t in tickets %}
+      <li>
+        <a href="/support/{{ t.id }}"><b>#{{ t.id }}</b> {{ t.subject }}</a>
+        <div class="muted small">{{ statuses[t.status] }}{% if t.assignee_name %} · {{ t.assignee_name }}{% endif %} · <time data-ts="{{ t.updated }}"></time></div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+      <p class="muted">ما فتحتوا أي تذكرة للحين.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

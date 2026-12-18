@@ -1,0 +1,220 @@
+# -*- coding: utf-8 -*-
+"""
+إحصائيات المطورين: مؤشرات الهجوم + صحة البوت في كل سيرفر + تحديد من هو مطور.
+لوحة المطورين نفسها (الويب) في web.py، وهذا الملف يجمع لها البيانات.
+
+من هو مطور؟ (بالترتيب)
+  1. مالك تطبيق البوت (أو فريقه) في Developer Portal: تلقائي بدون أي إعداد
+  2. الآيديات في متغير DEV_IDS (اختياري، تعتبر مطورين رئيسيين)
+  3. اللي يضيفهم المطور الرئيسي من لوحة المطورين (محفوظين في قاعدة البيانات)
+"""
+import os
+import platform
+import time
+from collections import defaultdict, deque
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+import db
+
+ENV_IDS = {int(x) for x in os.getenv("DEV_IDS", "").replace(" ", "").split(",") if x.isdigit()}
+
+JOIN_FLOOD = 15    # دخول خلال 5 دقايق في سيرفر واحد
+SUSP_RAID = 8      # حسابات مشبوهة خلال 10 دقايق
+ERR_BURST = 10     # أخطاء أوامر خلال 5 دقايق
+GUILD_BURST = 5    # سيرفرات أضافت البوت خلال 10 دقايق
+NEED = {"manage_roles": "Manage Roles", "kick_members": "Kick Members",
+        "ban_members": "Ban Members", "view_audit_log": "View Audit Log"}
+
+# ── من هو المطور ──
+_owner_ids: set = set()   # مالك التطبيق أو مالك الفريق (يقدر يضيف ويشيل مطورين)
+_team_ids: set = set()    # أعضاء فريق التطبيق
+_last_refresh = 0.0
+
+
+async def ensure(bot, force: bool = False):
+    """يحدّث مالك التطبيق وفريقه من ديسكورد (كل 10 دقايق)"""
+    global _last_refresh
+    if not force and time.time() - _last_refresh < 600 and _owner_ids:
+        return
+    try:
+        info = await bot.application_info()
+        if info.team:
+            _owner_ids.clear(), _team_ids.clear()
+            _owner_ids.add(info.team.owner_id)
+            _team_ids.update(m.id for m in info.team.members)
+        else:
+            _owner_ids.clear()
+            _owner_ids.add(info.owner.id)
+        _last_refresh = time.time()
+    except discord.HTTPException:
+        pass
+
+
+def is_super(uid: int) -> bool:
+    return uid in _owner_ids or uid in ENV_IDS
+
+
+def is_dev(uid: int) -> bool:
+    return is_super(uid) or uid in _team_ids or uid in db.dev_ids()
+
+
+def all_dev_ids() -> set:
+    return _owner_ids | _team_ids | ENV_IDS | db.dev_ids()
+
+
+def _count(dq: deque, sec: int) -> int:
+    cut = time.time() - sec
+    return sum(1 for t in dq if t > cut)
+
+
+# ── فحص صحة البوت في سيرفر ──
+def check_guild(g: discord.Guild):
+    issues, me = [], g.me
+    if g.unavailable or me is None:
+        return "bad", [["bad", "السيرفر غير متاح أو البوت غير ظاهر فيه"]]
+    p = me.guild_permissions
+    miss = [n for k, n in NEED.items() if not getattr(p, k) and not p.administrator]
+    if miss:
+        issues.append(["bad", "ينقصه: " + "، ".join(miss)])
+    cid = db.settings(g.id)["log_channel_id"]
+    ch = g.get_channel(cid) if cid else None
+    if not cid:
+        issues.append(["warn", "روم التنبيهات غير محدد"])
+    elif not isinstance(ch, discord.TextChannel):
+        issues.append(["bad", "روم التنبيهات محذوف"])
+    else:
+        cp = ch.permissions_for(me)
+        if not (cp.view_channel and cp.send_messages and cp.embed_links):
+            issues.append(["bad", "ما يقدر يرسل في روم التنبيهات"])
+    if me.top_role.position < max(1, len(g.roles) - 4):
+        issues.append(["warn", "رتبة البوت منخفضة (ممكن ما يقدر يطرد أو يحجر)"])
+    status = "bad" if any(i[0] == "bad" for i in issues) else "warn" if issues else "ok"
+    return status, issues
+
+
+def health_snapshot(g: discord.Guild) -> list:
+    """لقطة تنرفق مع التذكرة: مشاكل الصلاحيات + ملخص الإعدادات"""
+    _, issues = check_guild(g)
+    s = db.settings(g.id)
+    yn = lambda v: "مفعّل" if v else "معطّل"  # noqa: E731
+    out = list(issues) if issues else [["ok", "فحوصات الصلاحيات والروم سليمة"]]
+    out.append(["info", f"فحص الحسابات: {yn(s['fake_check_enabled'])} | حد الشك {s['suspicion_threshold']} | عالي الخطورة {s['high_score']}"])
+    out.append(["info", f"الحجر التلقائي: {yn(s['auto_quarantine'])} | طرد من أضاف بوت غير مخوّل: {yn(s['adder_action'] == 'kick_bot')}"])
+    out.append(["info", f"كشف الهجوم: {s['raid_count']} مشبوه خلال {s['raid_window_seconds']} ثانية"])
+    out.append(["info", f"رتب إدارية محددة: {len(s['admin_role_ids'])} | أشخاص: {len(s['admin_user_ids'])} | بوتات موثوقة: {len(s['trusted_bot_ids'])}"])
+    out.append(["info", f"الأعضاء: {g.member_count} | رتبة البوت {g.me.top_role.position if g.me else '?'} من {len(g.roles)}"])
+    return out
+
+
+class DevStats(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot, self.t0 = bot, time.time()
+        self.joins = defaultdict(deque)       # guild_id -> أوقات الدخول
+        self.errors, self.cmds, self.adds = deque(), deque(), deque()
+        self._orig_err = bot.tree.on_error
+        bot.tree.on_error = self._on_err      # نعدّ الأخطاء ثم نمرّرها لمعالجك الأصلي
+
+    async def cog_load(self):
+        await ensure(self.bot, force=True)
+
+    async def cog_unload(self):
+        self.bot.tree.on_error = self._orig_err
+
+    async def _on_err(self, interaction, error):
+        self.errors.append(time.time())
+        await self._orig_err(interaction, error)
+
+    @commands.Cog.listener()
+    async def on_member_join(self, m: discord.Member):
+        self.joins[m.guild.id].append(time.time())
+
+    @commands.Cog.listener()
+    async def on_guild_join(self, g: discord.Guild):
+        self.adds.append(time.time())
+
+    @commands.Cog.listener()
+    async def on_app_command_completion(self, interaction, command):
+        self.cmds.append(time.time())
+
+    def _prune(self):
+        cut = time.time() - 1800
+        for dq in (*self.joins.values(), self.errors, self.cmds, self.adds):
+            while dq and dq[0] < cut:
+                dq.popleft()
+
+    async def threat(self):
+        now, sig = time.time(), []
+        names = {g.id: g.name for g in self.bot.guilds}
+        for gid, dq in self.joins.items():
+            n = _count(dq, 300)
+            if n >= JOIN_FLOOD:
+                sig.append(["bad", names.get(gid, "؟"), f"{n} دخول خلال 5 دقايق"])
+            if n:
+                try:
+                    rows = await db.joins_since(gid, now - 600)
+                    s = sum(1 for j in rows if j["level"] in ("medium", "high"))
+                    if s >= SUSP_RAID:
+                        sig.append(["bad", names.get(gid, "؟"), f"{s} حساب مشبوه خلال 10 دقايق"])
+                except Exception:  # noqa: BLE001
+                    pass
+        if _count(self.errors, 300) >= ERR_BURST:
+            sig.append(["warn", "عام", "ارتفاع أخطاء الأوامر"])
+        if _count(self.adds, 600) >= GUILD_BURST:
+            sig.append(["warn", "عام", "إضافة جماعية للبوت لسيرفرات"])
+        lat = self.bot.latency
+        if lat != lat or lat > 1.0:
+            sig.append(["warn", "عام", "بطء أو انقطاع في الاتصال بديسكورد"])
+        level = "attack" if any(s[0] == "bad" for s in sig) else "elevated" if sig else "normal"
+        return level, sig
+
+    async def snapshot(self) -> dict:
+        self._prune()
+        level, sig = await self.threat()
+        now = time.time()
+        series = [sum(1 for dq in self.joins.values() for t in dq if now - (i + 1) * 60 < t <= now - i * 60)
+                  for i in range(29, -1, -1)]
+        guilds = []
+        for g in self.bot.guilds:
+            status, issues = check_guild(g)
+            guilds.append({"id": str(g.id), "name": g.name, "members": g.member_count or 0,
+                           "owner": str(g.owner_id), "status": status, "issues": issues})
+        guilds.sort(key=lambda x: {"bad": 0, "warn": 1, "ok": 2}[x["status"]])
+        lat = self.bot.latency
+        return {
+            "bot": {"name": str(self.bot.user), "id": str(self.bot.user.id),
+                    "latency": round(lat * 1000) if lat == lat else -1,
+                    "uptime": int(now - self.t0), "guilds": len(guilds),
+                    "users": sum(g["members"] for g in guilds),
+                    "errors": _count(self.errors, 300), "cmds": _count(self.cmds, 300),
+                    "py": platform.python_version(), "dpy": discord.__version__},
+            "threat": {"level": level, "signals": sig},
+            "joins": series, "guilds": guilds,
+        }
+
+    @app_commands.command(name="dev", description="ملخص سريع للمطورين")
+    @app_commands.default_permissions(administrator=True)
+    async def dev_cmd(self, interaction: discord.Interaction):
+        if not is_dev(interaction.user.id):
+            await interaction.response.send_message("⛔ للمطورين فقط.", ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        d = await self.snapshot()
+        b, t = d["bot"], d["threat"]
+        icon = {"normal": "🟢 آمن", "elevated": "🟠 تحذير", "attack": "🔴 هجوم محتمل"}[t["level"]]
+        bad = [g for g in d["guilds"] if g["status"] != "ok"]
+        pending = await db.tickets_list(statuses=("open",), limit=50)
+        e = discord.Embed(title="🛠️ ملخص المطورين", color=discord.Color.dark_teal())
+        e.add_field(name="الحالة", value=icon, inline=True)
+        e.add_field(name="السرعة", value=f"{b['latency']}ms", inline=True)
+        e.add_field(name="السيرفرات", value=f"{b['guilds']} ({len(bad)} فيها مشاكل)", inline=True)
+        e.add_field(name="🆘 تذاكر بانتظار مطوّر", value=str(len(pending)), inline=True)
+        if t["signals"]:
+            e.add_field(name="مؤشرات", value="\n".join(f"• {s[1]}: {s[2]}" for s in t["signals"][:8]), inline=False)
+        await interaction.followup.send(embed=e, ephemeral=True)
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(DevStats(bot))
