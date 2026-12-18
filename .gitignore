@@ -4,3 +4,10 @@ token.txt
 *.db-*
 settings.json
 __pycache__/
+
+RO
+RO_*
+ro.py
+botX.py
+.env
+*.db
