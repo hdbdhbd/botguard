@@ -1,0 +1,21 @@
+<div class="guild-header">
+  <div class="guild-title">
+    {% if guild.icon %}
+      <img class="guild-icon sm" src="{{ guild.icon.url }}" alt="">
+    {% else %}
+      <div class="guild-icon sm guild-icon-fallback">{{ guild.name[:1] }}</div>
+    {% endif %}
+    <div>
+      <h1 class="page-title">{{ guild.name }}</h1>
+      <div class="muted small">{{ guild.member_count }} عضو</div>
+    </div>
+  </div>
+  <nav class="tabs">
+    {% if not grant %}
+    <a class="{{ 'active' if tab == 'overview' else '' }}" href="/dashboard/{{ guild.id }}">📊 نظرة عامة</a>
+    <a class="{{ 'active' if tab == 'activity' else '' }}" href="/dashboard/{{ guild.id }}/activity">📜 السجل</a>
+    {% endif %}
+    <a class="{{ 'active' if tab == 'settings' else '' }}" href="/dashboard/{{ guild.id }}/settings">⚙️ الإعدادات</a>
+    {% if not grant %}<a class="{{ 'active' if tab == 'support' else '' }}" href="/dashboard/{{ guild.id }}/support">🆘 المساعدة</a>{% endif %}
+  </nav>
+</div>

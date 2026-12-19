@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% from "_events.html" import event_row %}
+{% block title %}{{ guild.name }}{% endblock %}
+{% block content %}
+{% include "_guild_header.html" %}
+
+{% for w in warnings %}
+<div class="alert alert-warn">⚠️ {{ w }}{% if loop.first or 'روم' in w or 'رتبة' in w %} <a href="/dashboard/{{ guild.id }}/settings">فتح الإعدادات</a>{% endif %}</div>
+{% endfor %}
+{% if warnings %}<p class="muted small">محتاج مساعدة في حل هذي المشاكل؟ <a href="/dashboard/{{ guild.id }}/support">اطلب مساعدة المطورين</a>.</p>{% endif %}
+
+<div class="toolbar">
+  <h2>الإحصائيات</h2>
+  <div class="seg">
+    <a class="{{ 'active' if days == 1 else '' }}" href="?days=1">24 ساعة</a>
+    <a class="{{ 'active' if days == 7 else '' }}" href="?days=7">7 أيام</a>
+    <a class="{{ 'active' if days == 30 else '' }}" href="?days=30">30 يوم</a>
+  </div>
+</div>
+
+<div class="grid grid-4">
+  {% for icon, label, value, tone in cards %}
+  <div class="card stat {{ tone }}">
+    <div class="stat-icon">{{ icon }}</div>
+    <div class="stat-value">{{ value }}</div>
+    <div class="stat-label">{{ label }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="grid grid-2 mt">
+  <div class="card">
+    <h3>توزيع الأعضاء الجدد حسب الفئة</h3>
+    {% set total = stats.joins_total %}
+    {% if total %}
+      <div class="levelbar">
+        <span class="seg-low" style="width: {{ stats.levels.low / total * 100 }}%"></span>
+        <span class="seg-medium" style="width: {{ stats.levels.medium / total * 100 }}%"></span>
+        <span class="seg-high" style="width: {{ stats.levels.high / total * 100 }}%"></span>
+      </div>
+      <div class="legend">
+        <span><i class="dot dot-low"></i> سليم <b>{{ stats.levels.low }}</b></span>
+        <span><i class="dot dot-medium"></i> مشبوه <b>{{ stats.levels.medium }}</b></span>
+        <span><i class="dot dot-high"></i> عالي الخطورة <b>{{ stats.levels.high }}</b></span>
+      </div>
+    {% else %}
+      <p class="muted">ما دخل أحد في هذي الفترة.</p>
+    {% endif %}
+    {% if stats.bots_trusted %}<p class="muted small">منهم {{ stats.bots_trusted }} بوت موثوق انسمح له تلقائياً.</p>{% endif %}
+  </div>
+
+  <div class="card">
+    <h3>من اتخذ القرارات</h3>
+    {% if stats.top_mods %}
+    <table class="table compact">
+      <thead><tr><th>الشخص</th><th>طرد</th><th>حظر</th><th>سماح</th></tr></thead>
+      <tbody>
+      {% for m in stats.top_mods %}
+        <tr><td>{{ m.actor_name or m.actor_id }}</td><td>{{ m.k }}</td><td>{{ m.b }}</td><td>{{ m.a }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">ما فيه قرارات في هذي الفترة.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card mt">
+  <h3>النشاط اليومي <span class="muted small">(بتوقيت UTC)</span></h3>
+  <div class="chart-wrap"><canvas id="chart"></canvas></div>
+</div>
+
+<div class="card mt">
+  <div class="toolbar"><h3>آخر الأحداث</h3><a class="small" href="/dashboard/{{ guild.id }}/activity">عرض الكل ←</a></div>
+  {% if recent %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>الحدث</th><th>الهدف</th><th>بواسطة</th><th>التفاصيل</th><th>الوقت</th></tr></thead>
+      <tbody>{% for e in recent %}{{ event_row(e) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">ما فيه أحداث بعد. أول ما يدخل بوت أو حساب مشبوه بيظهر هنا.</p>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+  (function () {
+    var S = {{ series|tojson }};
+    if (!window.Chart) return;
+    var css = getComputedStyle(document.documentElement);
+    var muted = css.getPropertyValue('--muted').trim() || '#8b93a7';
+    var grid = css.getPropertyValue('--border').trim() || '#262b38';
+    Chart.defaults.font.family = 'Tajawal, system-ui, sans-serif';
+    Chart.defaults.color = muted;
+    function ds(label, data, color) {
+      return { label: label, data: data, borderColor: color, backgroundColor: color + '33',
+               tension: 0.3, fill: false, borderWidth: 2, pointRadius: 3 };
+    }
+    new Chart(document.getElementById('chart'), {
+      type: 'line',
+      data: { labels: S.labels, datasets: [
+        ds('دخول', S.joins, '#5865f2'),
+        ds('مشبوهون', S.suspicious, '#faa61a'),
+        ds('بوتات', S.bots, '#3ba55d'),
+        ds('طرد/حظر', S.removed, '#ed4245')
+      ]},
+      options: {
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } },
+          x: { grid: { display: false } }
+        },
+        plugins: { legend: { position: 'bottom' } }
+      }
+    });
+  })();
+</script>
+{% endblock %}
