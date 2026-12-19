@@ -1,72 +1,99 @@
 {% extends "base.html" %}
 {% block title %}لوحة المطورين{% endblock %}
 {% block content %}
-<h1 class="page-title">🛠️ لوحة المطورين</h1>
-<div id="loaderr" class="alert alert-danger" hidden></div>
+<div class="dv">
+  <div id="loaderr" class="alert alert-danger" hidden></div>
 
-<section id="threat" class="devthreat" aria-live="polite"><h2>جاري التحميل...</h2></section>
-<div class="devstats" id="stats"></div>
+  <header class="dv-top">
+    <div>
+      <h1 class="page-title">🛠️ لوحة المطورين</h1>
+      <div class="muted small" id="sub">جاري التحميل...</div>
+    </div>
+    <a class="chip ok" id="chip" href="#security">...</a>
+  </header>
 
-<div class="card">
-  <div class="muted small">دخول الأعضاء للسيرفرات، آخر 30 دقيقة (كل نقطة = دقيقة)</div>
-  <svg id="sp" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="رسم الدخول لكل دقيقة"></svg>
-</div>
+  <nav class="dv-tabs" aria-label="أقسام اللوحة">
+    <a href="#tickets" data-tab="tickets">🆘 التذاكر <b id="n-t"></b></a>
+    <a href="#servers" data-tab="servers">🖥️ السيرفرات <b id="n-s"></b></a>
+    <a href="#security" data-tab="security">🛡️ الأمان</a>
+    <a href="#team" data-tab="team">👥 الفريق</a>
+  </nav>
 
-<div class="toolbar"><h2>🆘 التذاكر المفتوحة</h2><span id="tkf" class="seg"></span></div>
-<div class="card table-wrap"><table class="table">
-  <thead><tr><th>التذكرة</th><th>السيرفر</th><th>الحالة</th><th>المطوّر</th><th>آخر نشاط</th></tr></thead>
-  <tbody id="tkb"></tbody>
-</table></div>
+  <section class="pane" id="p-tickets">
+    <div class="dv-bar"><span class="seg" id="tkf"></span></div>
+    <div class="dv-list" id="tkl"></div>
+  </section>
 
-<div class="toolbar"><h2>🖥️ السيرفرات</h2>
-  <span class="dev-tools"><input id="q" type="search" placeholder="ابحث بالاسم أو الآيدي" aria-label="بحث"><span id="gf" class="seg"></span></span>
-</div>
-<div class="card table-wrap"><table class="table">
-  <thead><tr><th>السيرفر</th><th>الأعضاء</th><th>صحة البوت</th><th>المشاكل</th></tr></thead>
-  <tbody id="gb"></tbody>
-</table></div>
+  <section class="pane" id="p-servers" hidden>
+    <div class="dv-bar"><input id="q" type="search" placeholder="🔍 ابحث بالاسم أو الآيدي" aria-label="بحث"><span class="seg" id="gf"></span></div>
+    <div class="dv-list" id="gl"></div>
+  </section>
 
-<section class="card mt" id="team">
-  <h3>👥 فريق المطورين</h3>
-  <p class="muted small">مالك التطبيق (وفريقه) في Developer Portal مطورين تلقائياً. {% if is_super %}تقدر تضيف مطورين ثانيين بالآيدي.{% else %}إضافة وإزالة المطورين للمطوّر الرئيسي فقط.{% endif %}</p>
-  <ul class="hl">
-    {% for i in builtin %}<li><span class="mono">{{ i }}</span> <span class="muted small">(تلقائي)</span></li>{% endfor %}
-    {% for d in team %}
-    <li>{{ d.name }} <span class="mono muted">{{ d.user_id }}</span>
+  <section class="pane" id="p-security" hidden>
+    <div id="threat" class="devthreat" aria-live="polite"></div>
+    <div class="dv-tiles" id="tiles"></div>
+    <div class="card"><div class="muted small">دخول الأعضاء للسيرفرات، آخر 30 دقيقة (كل نقطة = دقيقة)</div>
+      <svg id="sp" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="رسم الدخول لكل دقيقة"></svg></div>
+    <div class="muted small" id="ver"></div>
+  </section>
+
+  <section class="pane" id="p-team" hidden>
+    <div class="card">
+      <h3>👥 فريق المطورين</h3>
+      <p class="muted small">مالك التطبيق (وفريقه) في Developer Portal مطورين تلقائياً. {% if is_super %}تقدر تضيف مطورين ثانيين بالآيدي.{% else %}إضافة وإزالة المطورين للمطوّر الرئيسي فقط.{% endif %}</p>
+      <ul class="hl">
+        {% for i in builtin %}<li><span class="mono">{{ i }}</span> <span class="muted small">(تلقائي)</span></li>{% endfor %}
+        {% for d in team %}
+        <li>{{ d.name }} <span class="mono muted">{{ d.user_id }}</span>
+          {% if is_super %}
+          <form method="post" action="/dev/team" class="inline-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="user_id" value="{{ d.user_id }}">
+            <button class="btn btn-ghost btn-sm" type="submit">إزالة</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
       {% if is_super %}
-      <form method="post" action="/dev/team" class="inline-form">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="user_id" value="{{ d.user_id }}">
-        <button class="btn btn-ghost btn-sm" type="submit">إزالة</button>
+      <form method="post" action="/dev/team" class="dev-tools mt">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+        <input name="user_id" inputmode="numeric" placeholder="آيدي ديسكورد للمطوّر" required aria-label="آيدي المطوّر">
+        <button class="btn btn-primary btn-sm" type="submit">إضافة مطوّر</button>
       </form>
       {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% if is_super %}
-  <form method="post" action="/dev/team" class="dev-tools">
-    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
-    <input name="user_id" inputmode="numeric" placeholder="آيدي ديسكورد للمطوّر" required aria-label="آيدي المطوّر">
-    <button class="btn btn-primary btn-sm" type="submit">إضافة مطوّر</button>
-  </form>
-  {% endif %}
-</section>
+    </div>
+  </section>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
 (function () {
   var $ = function (s) { return document.querySelector(s); };
   function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
-  var CSRF = "{{ csrf }}", D = null, gf = 'all', tf = 'all', open = {};
-  var ST = {ok: ['●', 'سليم'], warn: ['▲', 'تنبيه'], bad: ['■', 'فيه مشكلة']};
-  var TH = {normal: ['آمن', 'ما فيه مؤشرات هجوم الحين.'], elevated: ['تحذير', 'فيه مؤشرات تستحق المراقبة.'], attack: ['هجوم محتمل', 'مؤشرات قوية على هجوم. راجع السيرفرات المذكورة.']};
+  function fill(box, items) { box.replaceChildren.apply(box, items); }
+  var CSRF = "{{ csrf }}", D = null, gf = 'all', tf = 'all', opened = {}, TABS = ['tickets', 'servers', 'security', 'team'];
+  var ST = {ok: ['●', 'سليم'], warn: ['▲', 'تنبيه'], bad: ['■', 'مشكلة']};
+  var TH = {normal: ['🟢 آمن', 'ما فيه مؤشرات هجوم الحين.'], elevated: ['🟠 تحذير', 'فيه مؤشرات تستحق المراقبة.'], attack: ['🔴 هجوم محتمل', 'مؤشرات قوية على هجوم. راجع السيرفرات المذكورة.']};
   var TS = {open: '⏳ بانتظار مطوّر', claimed: '🔧 قيد المعالجة', solved: '✅ تم الحل'};
-  function fmt(s) { return s >= 3600 ? Math.floor(s / 3600) + 'س ' + Math.floor(s % 3600 / 60) + 'د' : Math.floor(s / 60) + 'د'; }
-  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? Math.round(s / 60) + 'د' : s < 129600 ? Math.round(s / 3600) + 'س' : Math.round(s / 86400) + 'ي'; }
+  function fmt(s) { return s >= 86400 ? Math.floor(s / 86400) + 'ي ' + Math.floor(s % 86400 / 3600) + 'س' : s >= 3600 ? Math.floor(s / 3600) + 'س ' + Math.floor(s % 3600 / 60) + 'د' : Math.floor(s / 60) + 'د'; }
+  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? 'قبل ' + Math.round(s / 60) + ' د' : s < 129600 ? 'قبل ' + Math.round(s / 3600) + ' س' : 'قبل ' + Math.round(s / 86400) + ' ي'; }
+
+  function tab() { var t = location.hash.slice(1); return TABS.indexOf(t) < 0 ? 'tickets' : t; }
+  function showTab() {
+    var cur = tab();
+    TABS.forEach(function (t) { $('#p-' + t).hidden = t !== cur; });
+    document.querySelectorAll('.dv-tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === cur); });
+  }
+  window.addEventListener('hashchange', showTab);
+
   function seg(box, items, cur, set) {
-    box.replaceChildren.apply(box, items.map(function (it) {
-      var a = h('a', cur === it[0] ? 'active' : '', it[1]); a.href = '#'; a.onclick = function (e) { e.preventDefault(); set(it[0]); render(); }; return a;
+    fill(box, items.map(function (it) {
+      var a = h('a', cur === it[0] ? 'active' : '', it[1] + (it[2] != null ? ' ' + it[2] : ''));
+      a.href = '#'; a.onclick = function (e) { e.preventDefault(); set(it[0]); render(); }; return a;
     }));
   }
+  function empty(t) { return h('div', 'dv-empty', t); }
+
   async function load() {
     try {
       var r = await fetch('/dev/api', {cache: 'no-store'});
@@ -75,50 +102,69 @@
       D = j; $('#loaderr').hidden = true; render();
     } catch (e) { $('#loaderr').hidden = false; $('#loaderr').textContent = 'تعذر تحميل البيانات: ' + e.message; }
   }
+
   function render() {
-    var b = D.bot, t = D.threat, T = $('#threat');
-    T.className = 'devthreat ' + t.level;
-    T.replaceChildren(h('h2', '', TH[t.level][0]), h('p', 'muted', TH[t.level][1]),
-      t.signals.length ? h('ul', '', t.signals.map(function (s) { return h('li', '', s[1] + ': ' + s[2]); })) : null);
-    var bad = D.guilds.filter(function (g) { return g.status !== 'ok'; }).length;
-    var S = [[b.latency < 0 ? '—' : b.latency + 'ms', 'سرعة الاستجابة'], [fmt(b.uptime), 'مدة التشغيل'], [b.guilds + ' (' + bad + ' فيها مشاكل)', 'السيرفرات'],
-      [b.users.toLocaleString('ar'), 'الأعضاء'], [b.cmds + ' / ' + b.errors, 'أوامر / أخطاء (5 د)'], [String(D.tickets.filter(function (x) { return x.status === 'open'; }).length), 'تذاكر بانتظار مطوّر']];
-    $('#stats').replaceChildren.apply($('#stats'), S.map(function (x) { return h('div', '', h('b', '', x[0]), h('span', '', x[1])); }));
-    var mx = Math.max(5, Math.max.apply(null, D.joins));
-    var pts = D.joins.map(function (v, i) { return (i * 300 / 29).toFixed(1) + ',' + (66 - v / mx * 60).toFixed(1); }).join(' ');
-    $('#sp').innerHTML = '<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="' + pts + '"/>';
+    var b = D.bot, t = D.threat;
+    $('#sub').textContent = b.name + ' · آخر تحديث ' + new Date().toLocaleTimeString('ar', {hour: '2-digit', minute: '2-digit'});
+    var chip = $('#chip'); chip.className = 'chip ' + t.level; chip.textContent = TH[t.level][0];
+    showTab();
 
-    seg($('#tkf'), [['all', 'الكل'], ['open', 'غير مستلمة'], ['mine', 'تذاكري']], tf, function (v) { tf = v; });
-    var tk = D.tickets.filter(function (x) { return tf === 'all' || (tf === 'open' && x.status === 'open') || (tf === 'mine' && x.mine); });
-    $('#tkb').replaceChildren.apply($('#tkb'), tk.length ? tk.map(function (x) {
-      var a = h('a', '', '#' + x.id + ' ' + x.subject); a.href = '/support/' + x.id;
-      return h('tr', '', h('td', '', a, h('div', 'muted small', x.cat)), h('td', '', x.guild), h('td', '', TS[x.status] + (x.grant === 'requested' ? ' 🔑' : x.grant === 'active' ? ' 🔓' : '')), h('td', '', x.assignee || '—'), h('td', 'nowrap', ago(x.updated)));
-    }) : [h('tr', '', h('td', 'muted', 'ما فيه تذاكر.'))]);
+    // ── التذاكر ──
+    var all = D.tickets.slice().sort(function (a, c) { return (a.status === 'open' ? 0 : 1) - (c.status === 'open' ? 0 : 1) || c.updated - a.updated; });
+    var nOpen = all.filter(function (x) { return x.status === 'open'; }).length, nMine = all.filter(function (x) { return x.mine; }).length;
+    $('#n-t').textContent = nOpen ? nOpen : '';
+    seg($('#tkf'), [['all', 'الكل', all.length], ['open', 'غير مستلمة', nOpen], ['mine', 'تذاكري', nMine]], tf, function (v) { tf = v; });
+    var tk = all.filter(function (x) { return tf === 'all' || (tf === 'open' && x.status === 'open') || (tf === 'mine' && x.mine); });
+    fill($('#tkl'), tk.length ? tk.map(function (x) {
+      var a = h('a', 'dv-card' + (x.status === 'open' ? ' hot' : ''),
+        h('div', 'dv-row', h('b', '', '#' + x.id + ' ' + x.subject), h('span', 'pill tk-' + x.status, TS[x.status])),
+        h('div', 'muted small', x.guild + (x.cat ? ' · ' + x.cat : '')),
+        h('div', 'dv-meta', h('span', '', '👤 ' + (x.assignee || 'بدون مطوّر')), h('span', '', '⏱ ' + ago(x.updated)),
+          x.grant === 'requested' ? h('span', 'warn', '🔑 طلب إذن') : x.grant === 'active' ? h('span', 'ok', '🔓 إذن ساري') : null));
+      a.href = '/support/' + x.id; return a;
+    }) : [empty(tf === 'all' ? 'ما فيه تذاكر مفتوحة 🎉' : 'ما فيه تذاكر هنا.')]);
 
-    seg($('#gf'), [['all', 'الكل'], ['bad', 'مشاكل'], ['warn', 'تنبيه'], ['ok', 'سليمة']], gf, function (v) { gf = v; });
-    var q = $('#q').value.trim().toLowerCase(), rows = [];
-    D.guilds.filter(function (g) { return (gf === 'all' || g.status === gf) && (!q || g.name.toLowerCase().includes(q) || g.id.includes(q)); }).forEach(function (g) {
-      var tr = h('tr', 'clk', h('td', '', g.name, h('div', 'muted small mono', g.id)), h('td', '', g.members.toLocaleString('ar')),
-        h('td', '', h('span', 'pill st-' + g.status, ST[g.status][0] + ' ' + ST[g.status][1])), h('td', '', g.issues.length ? g.issues[0][1] + (g.issues.length > 1 ? ' (+' + (g.issues.length - 1) + ')' : '') : '—'));
-      tr.tabIndex = 0; tr.onclick = function () { open[g.id] = !open[g.id]; render(); };
-      tr.onkeydown = function (e) { if (e.key === 'Enter') tr.onclick(); };
-      rows.push(tr);
-      if (open[g.id]) {
-        var out = h('div', 'muted small mono'), cell = h('td', '', h('ul', 'hl', g.issues.length ? g.issues.map(function (i) { return h('li', 'hl-' + i[0], (i[0] === 'bad' ? '■ ' : '▲ ') + i[1]); }) : [h('li', 'hl-ok', '● كل الفحوصات سليمة')]), out);
-        cell.colSpan = 4;
+    // ── السيرفرات ──
+    var cnt = {ok: 0, warn: 0, bad: 0}; D.guilds.forEach(function (g) { cnt[g.status]++; });
+    $('#n-s').textContent = (cnt.bad + cnt.warn) ? cnt.bad + cnt.warn : '';
+    seg($('#gf'), [['all', 'الكل', D.guilds.length], ['bad', 'مشاكل', cnt.bad], ['warn', 'تنبيه', cnt.warn], ['ok', 'سليمة', cnt.ok]], gf, function (v) { gf = v; });
+    var q = $('#q').value.trim().toLowerCase();
+    var gs = D.guilds.filter(function (g) { return (gf === 'all' || g.status === gf) && (!q || g.name.toLowerCase().includes(q) || g.id.includes(q)); });
+    fill($('#gl'), gs.length ? gs.map(function (g) {
+      var head = h('button', 'dv-head', h('div', '', h('b', '', g.name), h('div', 'muted small', g.members.toLocaleString('ar') + ' عضو')),
+        h('span', 'pill st-' + g.status, ST[g.status][0] + ' ' + ST[g.status][1]));
+      head.setAttribute('aria-expanded', !!opened[g.id]);
+      head.onclick = function () { opened[g.id] = !opened[g.id]; render(); };
+      var card = h('div', 'dv-card', head);
+      if (opened[g.id]) {
+        var out = h('div', 'muted small mono'), box = h('div', 'dv-more',
+          h('ul', 'hl', g.issues.length ? g.issues.map(function (i) { return h('li', 'hl-' + i[0], (i[0] === 'bad' ? '■ ' : '▲ ') + i[1]); }) : [h('li', 'hl-ok', '● كل الفحوصات سليمة')]),
+          h('div', 'muted small mono', g.id));
         if (D.invites) {
           var bt = h('button', 'btn btn-ghost btn-sm', 'رابط دعوة مؤقت (10 دقايق)');
-          bt.onclick = async function (e) { e.stopPropagation(); var fd = new FormData(); fd.append('csrf', CSRF);
+          bt.onclick = async function () { var fd = new FormData(); fd.append('csrf', CSRF);
             try { var r = await fetch('/dev/invite/' + g.id, {method: 'POST', body: fd}); var j = await r.json(); out.textContent = j.url || j.error; } catch (x) { out.textContent = 'تعذر الاتصال'; } };
-          cell.insertBefore(bt, out);
+          box.append(bt, out);
         }
-        rows.push(h('tr', 'sub', cell));
+        card.append(box);
       }
-    });
-    $('#gb').replaceChildren.apply($('#gb'), rows.length ? rows : [h('tr', '', h('td', 'muted', 'ما فيه سيرفرات مطابقة.'))]);
+      return card;
+    }) : [empty('ما فيه سيرفرات مطابقة.')]);
+
+    // ── الأمان ──
+    var T = $('#threat'); T.className = 'devthreat ' + t.level;
+    fill(T, [h('h2', '', TH[t.level][0]), h('p', 'muted', TH[t.level][1]),
+      t.signals.length ? h('ul', '', t.signals.map(function (s) { return h('li', '', s[1] + ': ' + s[2]); })) : null]);
+    var tiles = [[b.latency < 0 ? '—' : b.latency + 'ms', 'سرعة الاستجابة'], [fmt(b.uptime), 'مدة التشغيل'], [String(b.guilds), 'السيرفرات'],
+      [b.users.toLocaleString('ar'), 'الأعضاء'], [b.cmds + ' / ' + b.errors, 'أوامر / أخطاء (5 د)'], [String(nOpen), 'تذاكر بانتظار مطوّر']];
+    fill($('#tiles'), tiles.map(function (x) { return h('div', 'tile', h('b', '', x[0]), h('span', '', x[1])); }));
+    var mx = Math.max(5, Math.max.apply(null, D.joins));
+    $('#sp').innerHTML = '<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="' +
+      D.joins.map(function (v, i) { return (i * 300 / 29).toFixed(1) + ',' + (66 - v / mx * 60).toFixed(1); }).join(' ') + '"/>';
+    $('#ver').textContent = 'Python ' + b.py + ' · discord.py ' + b.dpy;
   }
   $('#q').oninput = function () { if (D) render(); };
-  load(); setInterval(load, 6000);
+  showTab(); load(); setInterval(load, 6000);
 })();
 </script>
 {% endblock %}
