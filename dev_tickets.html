@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}التذاكر · المطورين{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">🆘 التذاكر</h1>
+  <div id="loaderr" class="alert alert-danger" hidden></div>
+  <div class="dv-bar"><span class="seg" id="tkf"></span></div>
+  <div class="dv-list" id="tkl"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function fill(box, items) { box.replaceChildren.apply(box, items); }
+  var f = 'open', OPEN = [], CLOSED = [];
+  var TS = {open: '⏳ بانتظار مطوّر', claimed: '🔧 قيد المعالجة', solved: '✅ تم الحل', closed: '⚫ مغلقة'};
+  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? 'قبل ' + Math.round(s / 60) + ' د' : s < 129600 ? 'قبل ' + Math.round(s / 3600) + ' س' : 'قبل ' + Math.round(s / 86400) + ' ي'; }
+  async function get(scope) { var r = await fetch('/dev/api/tickets?scope=' + scope, {cache: 'no-store'}); var j = await r.json(); if (!r.ok) throw new Error(j.error || 'خطأ'); return j.tickets; }
+  async function load() {
+    try { OPEN = await get('open'); if (f === 'closed') CLOSED = await get('closed'); $('#loaderr').hidden = true; render(); }
+    catch (e) { $('#loaderr').hidden = false; $('#loaderr').textContent = 'تعذر تحميل البيانات: ' + e.message; }
+  }
+  function render() {
+    var un = OPEN.filter(function (x) { return x.status === 'open'; }), mine = OPEN.filter(function (x) { return x.mine; });
+    var chips = [['open', 'غير مستلمة', un.length], ['mine', 'تذاكري', mine.length], ['all', 'كل المفتوحة', OPEN.length], ['closed', 'المغلقة', null]];
+    fill($('#tkf'), chips.map(function (c) {
+      var a = h('a', f === c[0] ? 'active' : '', c[1] + (c[2] != null ? ' ' + c[2] : '')); a.href = '#';
+      a.onclick = function (e) { e.preventDefault(); f = c[0]; load(); }; return a;
+    }));
+    var list = f === 'open' ? un : f === 'mine' ? mine : f === 'closed' ? CLOSED : OPEN.slice().sort(function (a, c) { return (a.status === 'open' ? 0 : 1) - (c.status === 'open' ? 0 : 1) || c.updated - a.updated; });
+    fill($('#tkl'), list.length ? list.map(function (x) {
+      var a = h('a', 'dv-card' + (x.status === 'open' ? ' hot' : ''),
+        h('div', 'dv-row', h('b', '', '#' + x.id + ' ' + x.subject), h('span', 'pill tk-' + x.status, TS[x.status])),
+        h('div', 'muted small', x.guild + (x.cat ? ' · ' + x.cat : '')),
+        h('div', 'dv-meta', h('span', '', '👤 ' + (x.assignee || 'بدون مطوّر')), h('span', '', '⏱ ' + ago(x.updated)),
+          x.grant === 'requested' ? h('span', 'warn', '🔑 طلب إذن') : x.grant === 'active' ? h('span', 'ok', '🔓 إذن ساري') : null));
+      a.href = '/support/' + x.id; return a;
+    }) : [h('div', 'dv-empty', f === 'open' ? 'ما فيه تذاكر بانتظار مطوّر 🎉' : 'ما فيه تذاكر هنا.')]);
+  }
+  load(); setInterval(load, 6000);
+})();
+</script>
+{% endblock %}

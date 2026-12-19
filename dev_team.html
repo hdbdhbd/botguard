@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% set roles = {'owner': 'مالك التطبيق', 'super': 'مطوّر رئيسي', 'team': 'فريق التطبيق', 'added': 'مطوّر مضاف'} %}
+{% block title %}المطورين · لوحة المطورين{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">👥 المطورين <span class="pill pill-low">{{ devs|length }}</span></h1>
+
+  <div class="dv-tiles">
+    <div class="tile"><b>{{ devs|length }}</b><span>عدد المطورين</span></div>
+    <div class="tile"><b>{{ total_all }}</b><span>كل التذاكر</span></div>
+    <div class="tile"><b>{{ totals.get('open', 0) + totals.get('claimed', 0) }}</b><span>مفتوحة حالياً</span></div>
+    <div class="tile"><b>{{ sum_solved }}</b><span>انحلّت بواسطتهم</span></div>
+    <div class="tile"><b>{{ sum_replies }}</b><span>ردود المطورين</span></div>
+  </div>
+
+  {% if is_super %}
+  <div class="card">
+    <h3>➕ إضافة مطوّر جديد</h3>
+    <p class="muted small">اكتب آيدي حسابه في ديسكورد (Developer Mode ثم Copy User ID). بيشوف التذاكر وبيقدر يستلمها، بس ما يعدّل إعدادات أي سيرفر إلا بإذن مالكه.</p>
+    <form method="post" action="/dev/team" class="dev-tools">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <input name="user_id" inputmode="numeric" placeholder="آيدي ديسكورد" required aria-label="آيدي المطوّر">
+      <button class="btn btn-primary btn-sm" type="submit">إضافة</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if is_super and seclog %}
+  <details class="card">
+    <summary><b>🔐 السجل الأمني (آخر {{ seclog|length }} حدث)</b></summary>
+    <ul class="hl">
+      {% set names = {'dev_denied': '🚫 محاولة دخول لوحة المطورين', 'dev_added': '➕ إضافة مطوّر', 'dev_removed': '➖ إزالة مطوّر', 'invite_created': '🔗 رابط دعوة', 'ip_blocked': '⛔ حظر عنوان مؤقت', 'login_state_fail': '⚠️ فشل تحقق الدخول', 'cross_origin_blocked': '⚠️ طلب من موقع خارجي'} %}
+      {% for e in seclog %}
+      <li><b>{{ names.get(e.action, e.action) }}</b> {% if e.actor_name %}· {{ e.actor_name }}{% endif %}
+        <div class="muted small mono">{{ e.detail }} {% if e.ip %}· {{ e.ip }}{% endif %} · <time data-ts="{{ e.ts }}"></time></div></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  <div class="dv-list">
+    {% for d in devs %}
+    <div class="dv-card">
+      <div class="dv-row">
+        <div><b>{{ d.name }}</b> <span class="pill pill-{{ 'high' if d.role in ['owner', 'super'] else 'low' }}">{{ roles[d.role] }}</span>
+          <div class="muted small mono">{{ d.id }}</div></div>
+        {% if is_super and d.role == 'added' %}
+        <form method="post" action="/dev/team" data-confirm="تشيل هذا المطوّر؟">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="user_id" value="{{ d.id }}">
+          <button class="btn btn-ghost btn-sm" type="submit">إزالة</button>
+        </form>
+        {% endif %}
+      </div>
+      <div class="nums">
+        <div><b>{{ d.claimed }}</b><span>🔧 استلم</span></div>
+        <div><b>{{ d.replies }}</b><span>💬 ردود</span></div>
+        <div><b>{{ d.solved }}</b><span>✅ حلّ</span></div>
+        <div><b>{{ d.active }}</b><span>⏳ بيده الحين</span></div>
+      </div>
+      <div class="dv-meta"><span>↩️ تخلى عن {{ d.released }}</span><span>آخر نشاط: {% if d.last %}<time data-ts="{{ d.last }}"></time>{% else %}—{% endif %}</span></div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

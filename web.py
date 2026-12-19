@@ -3,11 +3,14 @@
 بدون FastAPI وبدون أي مكتبة تحتاج تجميع، فتشتغل على Termux."""
 
 import asyncio
+import contextvars
 import os
 import secrets
 import time
+import traceback
+from collections import defaultdict, deque
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import aiohttp
 import discord
@@ -25,7 +28,10 @@ BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
 REDIRECT_URI = f"{BASE_URL}/callback"
 SECURE_COOKIES = BASE_URL.startswith("https://")
 API = "https://discord.com/api/v10"
-COOKIE = "bg_session"
+# __Host- يجبر المتصفح: Secure + بدون Domain + Path=/ (يمنع حقن الكوكي من نطاقات فرعية)
+COOKIE = "__Host-bg_session" if SECURE_COOKIES else "bg_session"
+STATE_COOKIE = "__Host-bg_state" if SECURE_COOKIES else "bg_state"
+DEV_SESSION_MAX = 12 * 3600   # المطور يعيد تسجيل الدخول لو جلسته أقدم من 12 ساعة
 SESSION_TTL = 7 * 86400
 # View Channel + Send Messages + Embed Links + View Audit Log + Kick + Ban + Manage Roles
 BOT_PERMISSIONS = 268455046
@@ -45,7 +51,7 @@ CATEGORIES = {
 TICKET_STATUS = {"open": "⏳ بانتظار مطوّر", "claimed": "🔧 قيد المعالجة", "solved": "✅ تم الحل", "closed": "⚫ مغلقة"}
 GRANT_OPTIONS = {"1h": 3600, "24h": 86400, "ticket": 0}
 GRANT_LABELS = {"1h": "ساعة وحدة", "24h": "24 ساعة", "ticket": "لين تنتهي التذكرة"}
-LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids")  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
+LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids")  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
 FIELD_LABELS = {
     "log_channel_id": "روم التنبيهات", "admin_role_ids": "الرتب الإدارية", "admin_user_ids": "أشخاص مخوّلون",
     "command_channel_ids": "رومات الأوامر", "trusted_bot_ids": "البوتات الموثوقة",
@@ -74,6 +80,11 @@ class AuthRedirect(Exception):
     pass
 
 
+class TooMany(Exception):
+    def __init__(self, wait: int):
+        self.wait = wait
+
+
 class Forbidden(Exception):
     def __init__(self, message: str):
         self.message = message
@@ -90,6 +101,17 @@ def redirect(url: str) -> web.Response:
     return web.Response(status=303, headers={"Location": url})
 
 
+def client_ip(request) -> str:
+    """عنوان الزائر خلف بروكسي Railway (X-Real-Ip أو آخر عنوان في X-Forwarded-For)"""
+    real = request.headers.get("X-Real-Ip", "").strip()
+    if real:
+        return real[:64]
+    xff = request.headers.get("X-Forwarded-For", "")
+    if xff:
+        return xff.split(",")[-1].strip()[:64]
+    return request.remote or "?"
+
+
 def same(a, b) -> bool:
     """مقارنة آمنة لنصوص (تتحمل أي حروف)"""
     return secrets.compare_digest(str(a).encode("utf-8"), str(b).encode("utf-8"))
@@ -101,7 +123,12 @@ def create_app(bot) -> web.Application:
         site_name=SITE_NAME, EVENT_LABELS=EVENT_LABELS, LEVEL_LABELS=LEVEL_LABELS, invite_url=invite_url,
     )
 
+    _nonce_var = contextvars.ContextVar("csp_nonce", default="")
+    _hits, _strikes, _blocked = defaultdict(deque), defaultdict(deque), {}
+    LIMITS = {"login": (12, 60), "write": (40, 60), "poll": (160, 60), "page": (120, 60)}
+
     def render(name: str, status: int = 200, **ctx) -> web.Response:
+        ctx.setdefault("nonce", _nonce_var.get())
         u = ctx.get("user")
         ctx.setdefault("is_dev", bool(u and devstats.is_dev(int(u["id"]))))
         html = env.get_template(name).render(**ctx)
@@ -117,6 +144,15 @@ def create_app(bot) -> web.Application:
         if data:
             data["_sid"] = sid
         return data
+
+    def fresh(sess: dict) -> bool:
+        return time.time() - float(sess.get("iat", 0)) < DEV_SESSION_MAX
+
+    async def dev_gate(sess: dict):
+        """المطور بجلسة قديمة يعيد تسجيل الدخول (ديسكورد يتحقق من حسابه من جديد)"""
+        if not fresh(sess):
+            await db.session_delete(sess["_sid"])
+            raise AuthRedirect()
 
     async def require_session(request) -> dict:
         sess = await get_session(request)
@@ -154,6 +190,7 @@ def create_app(bot) -> web.Application:
         if allow_grant and devstats.is_dev(uid):  # مطور معه إذن تعديل ساري من مالك السيرفر (صفحة الإعدادات فقط)
             grant = await db.active_grant(guild.id, uid)
             if grant:
+                await dev_gate(sess)
                 request["grant"] = grant
                 return sess, guild
         raise Forbidden("ما عندك صلاحية إدارة هذا السيرفر (تحتاج Manage Server).")
@@ -163,19 +200,123 @@ def create_app(bot) -> web.Application:
         if not token or not same(token, sess.get("csrf", "")):
             raise Forbidden("انتهت صلاحية الطلب، حدّث الصفحة وجرب مرة ثانية.")
 
+    # ───────── الحماية: حد الطلبات + فحص المصدر + رؤوس الأمان ─────────
+    def group_of(request) -> str:
+        p = request.path
+        if p in ("/login", "/callback", "/auth/complete"):
+            return "login"
+        if request.method not in ("GET", "HEAD"):
+            return "write"
+        if p.endswith("/messages") or p.startswith("/dev/api"):
+            return "poll"
+        return "page"
+
+    def rate_wait(ip: str, request) -> int:
+        now = time.time()
+        if _blocked.get(ip, 0) > now:
+            return int(_blocked[ip] - now) + 1
+        group = group_of(request)
+        limit, window = LIMITS[group]
+        dq = _hits[(ip, group)]
+        while dq and dq[0] < now - window:
+            dq.popleft()
+        if len(dq) >= limit:
+            return window
+        dq.append(now)
+        if len(_hits) > 5000:  # تنظيف الذاكرة
+            for k in [k for k, v in _hits.items() if not v or v[-1] < now - 120][:3000]:
+                _hits.pop(k, None)
+        return 0
+
+    def strike(ip: str):
+        """طلبات مرفوضة/مجهولة كثيرة من نفس العنوان = استكشاف. نحظره 10 دقايق"""
+        now = time.time()
+        dq = _strikes[ip]
+        dq.append(now)
+        while dq and dq[0] < now - 300:
+            dq.popleft()
+        if len(dq) >= 25:
+            _blocked[ip] = now + 600
+            dq.clear()
+            spawn(db.seclog_add(0, "", "ip_blocked", "طلبات مرفوضة كثيرة خلال 5 دقايق", ip))
+        if len(_strikes) > 5000:
+            for k in [k for k, v in _strikes.items() if not v or v[-1] < now - 300][:3000]:
+                _strikes.pop(k, None)
+
+    def guard_origin(request, ip: str):
+        """حماية إضافية فوق CSRF: الطلبات المغيّرة للبيانات لازم تجي من موقعنا نفسه"""
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            if request.path == "/logout" and request.headers.get("Sec-Fetch-Site") == "cross-site":
+                raise Forbidden("ما نقدر ننفذ الطلب من موقع خارجي.")
+            return
+        origin = request.headers.get("Origin")
+        bad = False
+        if origin:
+            bad = urlparse(origin).netloc not in {urlparse(BASE_URL).netloc, request.host}
+        elif request.headers.get("Sec-Fetch-Site") == "cross-site":
+            bad = True
+        if bad:
+            spawn(db.seclog_add(0, "", "cross_origin_blocked", f"{request.method} {request.path} من {origin}", ip))
+            raise Forbidden("طلب مرفوض: مصدر الطلب غير موثوق.")
+
+    def harden(resp, request, nonce: str, static: bool):
+        h = resp.headers
+        h["X-Frame-Options"] = "DENY"
+        h["X-Content-Type-Options"] = "nosniff"
+        h["Referrer-Policy"] = "same-origin"
+        h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+        h["Cross-Origin-Opener-Policy"] = "same-origin"
+        h["Cross-Origin-Resource-Policy"] = "same-origin"
+        if SECURE_COOKIES:
+            h["Strict-Transport-Security"] = "max-age=31536000"
+        if static:
+            return
+        h["Content-Security-Policy"] = (
+            f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' https://cdn.discordapp.com data:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+        )
+        h.setdefault("Cache-Control", "no-store")
+        if request.path != "/":
+            h["X-Robots-Tag"] = "noindex, nofollow"
+
     @web.middleware
     async def middleware(request, handler):
+        nonce = secrets.token_urlsafe(16)
+        _nonce_var.set(nonce)
+        ip = client_ip(request)
+        static = request.path.startswith("/static/")
         try:
+            if not static:
+                wait = rate_wait(ip, request)
+                if wait:
+                    raise TooMany(wait)
+                guard_origin(request, ip)
             resp = await handler(request)
+        except TooMany as e:
+            resp = render("error.html", status=429, user=None, title="طلبات كثيرة",
+                          message="أرسلت طلبات أكثر من المسموح. انتظر شوي وجرب مرة ثانية.")
+            resp.headers["Retry-After"] = str(e.wait)
         except AuthRedirect:
             resp = redirect("/login")
         except Forbidden as e:
+            strike(ip)
             sess = await get_session(request)
             resp = render("error.html", status=403, user=sess["user"] if sess else None,
                           title="غير مسموح", message=e.message)
-        resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["Referrer-Policy"] = "same-origin"
+        except web.HTTPNotFound:
+            strike(ip)
+            sess = await get_session(request)
+            resp = render("error.html", status=404, user=sess["user"] if sess else None,
+                          title="غير موجود", message="الصفحة اللي تدور عليها غير موجودة.")
+        except web.HTTPException as e:
+            resp = e
+        except Exception:  # noqa: BLE001  لا نكشف تفاصيل الخطأ للزائر، نسجله في اللوغ فقط
+            traceback.print_exc()
+            resp = render("error.html", status=500, user=None, title="خطأ",
+                          message="صار خطأ غير متوقع. جرّب مرة ثانية بعد شوي.")
+        harden(resp, request, nonce, static)
         return resp
 
     # ───────── الصفحات العامة وتسجيل الدخول ─────────
@@ -194,13 +335,13 @@ def create_app(bot) -> web.Application:
             "scope": "identify guilds", "state": state, "prompt": "none",
         })
         resp = redirect(url)
-        resp.set_cookie("bg_state", state, max_age=600, httponly=True, samesite="Lax", secure=SECURE_COOKIES)
+        resp.set_cookie(STATE_COOKIE, state, max_age=600, httponly=True, samesite="Lax", secure=SECURE_COOKIES)
         return resp
 
     def finish_login_response(sid: str, as_json: bool) -> web.Response:
         resp = web.json_response({"ok": True, "redirect": "/dashboard"}) if as_json else redirect("/dashboard")
         resp.set_cookie(COOKIE, sid, max_age=SESSION_TTL, httponly=True, samesite="Lax", secure=SECURE_COOKIES)
-        resp.del_cookie("bg_state")
+        resp.del_cookie(STATE_COOKIE, path="/")
         return resp
 
     def build_session_data(u: dict, raw_guilds: list) -> dict:
@@ -210,7 +351,7 @@ def create_app(bot) -> web.Application:
              "owner": g.get("owner", False), "permissions": g.get("permissions", "0")}
             for g in raw_guilds
         ]
-        return {"user": user, "guilds": guilds, "csrf": secrets.token_urlsafe(24)}
+        return {"user": user, "guilds": guilds, "csrf": secrets.token_urlsafe(24), "iat": time.time()}
 
     async def callback(request):
         if not CLIENT_SECRET:  # implicit: التوكن في الـ fragment، تقرأه صفحة صغيرة وترسله لـ /auth/complete
@@ -219,8 +360,9 @@ def create_app(bot) -> web.Application:
         state = request.query.get("state", "")
         if request.query.get("error") or not code:
             return redirect("/")
-        saved_state = request.cookies.get("bg_state", "")
+        saved_state = request.cookies.get(STATE_COOKIE, "")
         if not state or not saved_state or not same(state, saved_state):
+            spawn(db.seclog_add(0, "", "login_state_fail", "", client_ip(request)))
             raise Forbidden("فشل التحقق من تسجيل الدخول (state). جرّب تسجيل الدخول من جديد.")
 
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as client:
@@ -241,6 +383,9 @@ def create_app(bot) -> web.Application:
                     raise Forbidden("تعذر جلب قائمة سيرفراتك من ديسكورد.")
                 raw_guilds = await gs.json()
 
+        old = request.cookies.get(COOKIE)
+        if old:
+            await db.session_delete(old)  # لا نعيد استخدام جلسة قديمة (Session fixation)
         sid = await db.session_create(build_session_data(u, raw_guilds), SESSION_TTL)
         return finish_login_response(sid, as_json=False)
 
@@ -255,7 +400,7 @@ def create_app(bot) -> web.Application:
             return fail("طلب غير صالح.", 400)
         token = str(body.get("access_token", ""))
         state = str(body.get("state", ""))
-        saved_state = request.cookies.get("bg_state", "")
+        saved_state = request.cookies.get(STATE_COOKIE, "")
         if not token or not state or not saved_state or not same(state, saved_state):
             return fail("فشل التحقق من تسجيل الدخول (state). جرّب تسجيل الدخول من جديد.")
 
@@ -273,6 +418,9 @@ def create_app(bot) -> web.Application:
                     return fail("تعذر جلب قائمة سيرفراتك من ديسكورد.")
                 raw_guilds = await gs.json()
 
+        old = request.cookies.get(COOKIE)
+        if old:
+            await db.session_delete(old)
         sid = await db.session_create(build_session_data(data["user"], raw_guilds), SESSION_TTL)
         return finish_login_response(sid, as_json=True)
 
@@ -281,7 +429,7 @@ def create_app(bot) -> web.Application:
         if sid:
             await db.session_delete(sid)
         resp = redirect("/")
-        resp.del_cookie(COOKIE)
+        resp.del_cookie(COOKIE, path="/")
         return resp
 
     # ───────── قائمة السيرفرات ─────────
@@ -551,7 +699,9 @@ def create_app(bot) -> web.Application:
         sess = await require_session(request)
         uid = int(sess["user"]["id"])
         if not devstats.is_dev(uid):
+            spawn(db.seclog_add(uid, sess["user"]["name"], "dev_denied", request.path, client_ip(request)))
             raise Forbidden("هذي الصفحة للمطورين فقط.")
+        await dev_gate(sess)
         return sess, uid
 
     async def require_ticket(request):
@@ -566,6 +716,7 @@ def create_app(bot) -> web.Application:
             raise web.HTTPNotFound()
         uid = int(sess["user"]["id"])
         if devstats.is_dev(uid):
+            await dev_gate(sess)
             role = "dev"
         else:
             guild = bot.get_guild(t["guild_id"])
@@ -658,6 +809,7 @@ def create_app(bot) -> web.Application:
         guild = bot.get_guild(t["guild_id"])
         if role == "dev":
             if t["status"] == "open" and t["assignee_id"] == 0 and await db.ticket_claim(t["id"], uid, name):
+                await db.dev_log_add(t["id"], uid, "claim")
                 await sysmsg(t["id"], f"🔧 استلم المطوّر {name} التذكرة")
                 t = await db.ticket_get(t["id"])
             if t["assignee_id"] != uid:
@@ -694,10 +846,12 @@ def create_app(bot) -> web.Application:
         if act == "claim" and role == "dev" and t["status"] == "open":
             if not await db.ticket_claim(tid, uid, name):
                 raise Forbidden("استلمها مطوّر ثاني قبلك.")
+            await db.dev_log_add(tid, uid, "claim")
             await sysmsg(tid, f"🔧 استلم المطوّر {name} التذكرة")
             spawn(dm(t["opener_id"], f"🔧 المطوّر {name} استلم تذكرتك #{tid}: {link}"))
         elif act == "release" and is_assignee and not closed:
             await db.ticket_update(tid, status="open", assignee_id=0, assignee_name="", grant_status="none", grant_expires=0)
+            await db.dev_log_add(tid, uid, "release")
             await sysmsg(tid, f"↩️ تخلى المطوّر {name} عن التذكرة. رجعت بانتظار مطوّر.")
         elif act == "request_grant" and is_assignee and t["status"] == "claimed" \
                 and t["grant_status"] in ("none", "revoked", "expired"):
@@ -724,6 +878,7 @@ def create_app(bot) -> web.Application:
                                actor_id=uid, actor_name=name, details=f"سُحب إذن التعديل - تذكرة #{tid}")
         elif act == "solve" and is_assignee and t["status"] == "claimed":
             await db.ticket_update(tid, status="solved", grant_status="revoked" if grant_live else t["grant_status"], grant_expires=0)
+            await db.dev_log_add(tid, uid, "solve")
             await sysmsg(tid, f"🟢 حدّد {name} المشكلة كمحلولة. لو باقية اكتب ردّ وترجع المعالجة، أو أغلق التذكرة.")
             spawn(dm(t["opener_id"], f"🟢 تذكرتك #{tid} انحلّت. راجعها وأغلقها لو تمام: {link}"))
         elif act == "close" and not closed:
@@ -739,13 +894,55 @@ def create_app(bot) -> web.Application:
             raise Forbidden("هذا الإجراء غير متاح الحين.")
         return redirect(f"/support/{tid}")
 
-    # ───────── لوحة المطورين ─────────
-    async def dev_page(request):
+    # ───────── لوحة المطورين (صفحات منفصلة) ─────────
+    _names: dict = {}
+
+    async def user_name(uid: int) -> str:
+        if uid not in _names:
+            u = bot.get_user(uid)
+            if u is None:
+                try:
+                    u = await bot.fetch_user(uid)
+                except discord.HTTPException:
+                    u = None
+            _names[uid] = (getattr(u, "global_name", None) or u.name) if u else str(uid)
+        return _names[uid]
+
+    async def dev_ctx(request, tab: str) -> dict:
         sess, uid = await require_dev(request)
-        return render(
-            "dev.html", user=sess["user"], csrf=sess["csrf"], team=await db.dev_list(), is_super=devstats.is_super(uid),
-            builtin=sorted(str(i) for i in devstats.all_dev_ids() - db.dev_ids()), allow_invites=ALLOW_INVITES,
-        )
+        pending = len(await db.tickets_list(statuses=("open",), limit=200))
+        return {"user": sess["user"], "csrf": sess["csrf"], "dtab": tab, "nav_open": pending,
+                "is_super": devstats.is_super(uid), "allow_invites": ALLOW_INVITES}
+
+    async def dev_home(request):
+        await require_dev(request)
+        return redirect("/dev/tickets")
+
+    async def dev_tickets_page(request):
+        return render("dev_tickets.html", **await dev_ctx(request, "tickets"))
+
+    async def dev_servers_page(request):
+        return render("dev_servers.html", **await dev_ctx(request, "servers"))
+
+    async def dev_status_page(request):
+        return render("dev_status.html", **await dev_ctx(request, "status"))
+
+    async def dev_team_page(request):
+        ctx = await dev_ctx(request, "team")
+        stats, added = await db.dev_stats(), {d["user_id"]: d for d in await db.dev_list()}
+        empty = {"claimed": 0, "solved": 0, "released": 0, "replies": 0, "active": 0, "last": 0}
+        order = {"owner": 0, "super": 1, "team": 2, "added": 3}
+        devs = []
+        for uid in devstats.all_dev_ids():
+            role = ("owner" if uid in devstats._owner_ids else "super" if uid in devstats.ENV_IDS
+                    else "team" if uid in devstats._team_ids else "added")
+            devs.append({"id": str(uid), "name": (added.get(uid) or {}).get("name") or await user_name(uid),
+                         "role": role, **stats.get(uid, empty)})
+        devs.sort(key=lambda d: (order[d["role"]], -d["claimed"]))
+        tot = await db.ticket_totals()
+        seclog = await db.seclog_list(40) if ctx["is_super"] else []
+        return render("dev_team.html", **ctx, seclog=seclog, devs=devs, totals=tot, total_all=sum(tot.values()),
+                      sum_solved=sum(d["solved"] for d in devs), sum_replies=sum(d["replies"] for d in devs))
 
     async def dev_api(request):
         sess, uid = await require_dev(request)
@@ -753,14 +950,19 @@ def create_app(bot) -> web.Application:
         if cog is None:
             return web.json_response({"error": "وحدة DevStats غير مفعّلة في البوت"}, status=503)
         data = await cog.snapshot()
-        tickets = await db.tickets_list(statuses=db.OPEN_STATUSES, limit=100)
-        data["tickets"] = [{
+        data["pending"] = len(await db.tickets_list(statuses=("open",), limit=200))
+        data["invites"] = ALLOW_INVITES
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    async def dev_api_tickets(request):
+        sess, uid = await require_dev(request)
+        closed = request.query.get("scope") == "closed"
+        tickets = await db.tickets_list(statuses=("closed",) if closed else db.OPEN_STATUSES, limit=50 if closed else 100)
+        return web.json_response({"tickets": [{
             "id": t["id"], "guild": t["guild_name"], "subject": t["subject"], "cat": CATEGORIES.get(t["category"], ""),
             "status": t["status"], "assignee": t["assignee_name"], "mine": t["assignee_id"] == uid,
             "opener": t["opener_name"], "updated": t["updated"], "grant": t["grant_status"],
-        } for t in tickets]
-        data["invites"] = ALLOW_INVITES
-        return web.json_response(data, headers={"Cache-Control": "no-store"})
+        } for t in tickets]}, headers={"Cache-Control": "no-store"})
 
     async def dev_team(request):
         sess, uid = await require_dev(request)
@@ -774,11 +976,13 @@ def create_app(bot) -> web.Application:
                 try:
                     u = bot.get_user(ids[0]) or await bot.fetch_user(ids[0])
                     await db.dev_add(ids[0], u.name, uid)
+                    await db.seclog_add(uid, sess["user"]["name"], "dev_added", f"{u.name} ({ids[0]})", client_ip(request))
                 except discord.HTTPException:
                     raise Forbidden("ما لقيت حساب بهذا الآيدي في ديسكورد.")
             elif form.get("action") == "remove":
                 await db.dev_remove(ids[0])
-        return redirect("/dev")
+                await db.seclog_add(uid, sess["user"]["name"], "dev_removed", str(ids[0]), client_ip(request))
+        return redirect("/dev/team")
 
     async def dev_invite(request):
         sess, uid = await require_dev(request)
@@ -794,11 +998,12 @@ def create_app(bot) -> web.Application:
                 except discord.HTTPException:
                     continue
                 print(f"🔗 [dev] {sess['user']['name']} أنشأ رابط دعوة مؤقت لسيرفر {guild.name} ({guild.id})")
+                await db.seclog_add(uid, sess["user"]["name"], "invite_created", f"{guild.name} ({guild.id})", client_ip(request))
                 return web.json_response({"url": inv.url})
         return web.json_response({"error": "ما عنده صلاحية إنشاء دعوات"}, status=403)
 
     # ───────── المسارات ─────────
-    app = web.Application(middlewares=[middleware])
+    app = web.Application(middlewares=[middleware], client_max_size=256 * 1024)
     app.router.add_get("/", index)
     app.router.add_get("/login", login)
     app.router.add_get("/callback", callback)
@@ -816,8 +1021,13 @@ def create_app(bot) -> web.Application:
     app.router.add_get("/support/{tid}/messages", ticket_messages)
     app.router.add_post("/support/{tid}/message", ticket_post)
     app.router.add_post("/support/{tid}/action", ticket_action)
-    app.router.add_get("/dev", dev_page)
+    app.router.add_get("/dev", dev_home)
+    app.router.add_get("/dev/tickets", dev_tickets_page)
+    app.router.add_get("/dev/servers", dev_servers_page)
+    app.router.add_get("/dev/team", dev_team_page)
+    app.router.add_get("/dev/status", dev_status_page)
     app.router.add_get("/dev/api", dev_api)
+    app.router.add_get("/dev/api/tickets", dev_api_tickets)
     app.router.add_post("/dev/team", dev_team)
     app.router.add_post("/dev/invite/{gid}", dev_invite)
     app.router.add_static("/static", str(BASE / "static"))

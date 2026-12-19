@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}تسجيل الدخول{% endblock %}
+{% block content %}
+<div class="card center-card">
+  <div class="big-emoji">⏳</div>
+  <p id="msg">جارٍ تسجيل الدخول...</p>
+  <p><a id="back" class="btn btn-ghost" href="/" style="display:none">رجوع</a></p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  var p = new URLSearchParams(location.hash.replace(/^#/, ''));
+  var token = p.get('access_token'), state = p.get('state');
+  history.replaceState(null, '', location.pathname);   // نشيل التوكن من الرابط والسجل
+  function fail(text) {
+    document.getElementById('msg').textContent = text;
+    document.getElementById('back').style.display = 'inline-flex';
+  }
+  if (!token) { fail('ما وصل توكن من ديسكورد. جرّب تسجيل الدخول من جديد.'); return; }
+  fetch('/auth/complete', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ access_token: token, state: state })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d.ok) location.replace(d.redirect); else fail(d.error || 'فشل تسجيل الدخول.');
+  }).catch(function () { fail('صار خطأ في الاتصال، جرّب من جديد.'); });
+})();
+</script>
+{% endblock %}

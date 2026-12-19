@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_events.html" import event_row %}
+{% block title %}السجل · {{ guild.name }}{% endblock %}
+{% block content %}
+{% include "_guild_header.html" %}
+
+<div class="toolbar">
+  <h2>سجل النشاط <span class="muted small">({{ total }})</span></h2>
+  <form method="get" class="inline-form">
+    <select name="type" data-autosubmit>
+      <option value="">كل الأحداث</option>
+      {% for key, label in EVENT_LABELS.items() %}
+        <option value="{{ key }}" {{ 'selected' if type == key else '' }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </form>
+</div>
+
+<div class="card">
+  {% if rows %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>الحدث</th><th>الهدف</th><th>بواسطة</th><th>التفاصيل</th><th>الوقت</th></tr></thead>
+      <tbody>{% for e in rows %}{{ event_row(e) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">لا توجد أحداث.</p>
+  {% endif %}
+</div>
+
+{% if pages > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn btn-ghost btn-sm" href="?type={{ type }}&page={{ page - 1 }}">→ السابق</a>{% endif %}
+  <span class="muted">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn btn-ghost btn-sm" href="?type={{ type }}&page={{ page + 1 }}">التالي ←</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

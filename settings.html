@@ -4,7 +4,7 @@
 {% include "_guild_header.html" %}
 
 {% if grant %}
-<div class="alert alert-warn">🔑 أنت تعدّل بإذن مؤقت من مالك السيرفر (تذكرة <a href="/support/{{ grant.id }}">#{{ grant.id }}</a>{% if grant.grant_expires %}، ينتهي <time data-ts="{{ grant.grant_expires }}"></time>{% else %}، لين تنتهي التذكرة{% endif %}). كل تعديل ينسجل ويوصل مالك السيرفر. الرتب الإدارية والأشخاص المخوّلون مقفولين.</div>
+<div class="alert alert-warn">🔑 أنت تعدّل بإذن مؤقت من مالك السيرفر (تذكرة <a href="/support/{{ grant.id }}">#{{ grant.id }}</a>{% if grant.grant_expires %}، ينتهي <time data-ts="{{ grant.grant_expires }}"></time>{% else %}، لين تنتهي التذكرة{% endif %}). كل تعديل ينسجل ويوصل مالك السيرفر. الرتب الإدارية والأشخاص المخوّلون والبوتات الموثوقة مقفولة.</div>
 {% endif %}
 
 {% if saved %}<div class="alert alert-ok">✅ تم حفظ الإعدادات.</div>{% endif %}
@@ -77,7 +77,7 @@
     </label>
     <label class="field">
       <span>بوتات موثوقة (آيديات): تتسمح تلقائياً بدون تنبيه</span>
-      <textarea name="trusted_bot_ids" rows="3" placeholder="آيدي البوت في كل سطر">{{ trusted_bots_text }}</textarea>
+      <textarea name="trusted_bot_ids" rows="3" {{ 'disabled' if locked else '' }} placeholder="آيدي البوت في كل سطر">{{ trusted_bots_text }}</textarea>
     </label>
   </section>
 

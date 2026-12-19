@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}حالة البوت · المطورين{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">🛡️ حالة البوت</h1>
+  <div id="loaderr" class="alert alert-danger" hidden></div>
+  <div id="threat" class="devthreat" aria-live="polite"><h2>جاري التحميل...</h2></div>
+  <div class="dv-tiles" id="tiles"></div>
+  <div class="card"><div class="muted small">دخول الأعضاء للسيرفرات، آخر 30 دقيقة (كل نقطة = دقيقة)</div>
+    <svg id="sp" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="رسم الدخول لكل دقيقة"></svg></div>
+  <div class="muted small" id="ver"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function fill(box, items) { box.replaceChildren.apply(box, items); }
+  var TH = {normal: ['🟢 آمن', 'ما فيه مؤشرات هجوم الحين.'], elevated: ['🟠 تحذير', 'فيه مؤشرات تستحق المراقبة.'], attack: ['🔴 هجوم محتمل', 'مؤشرات قوية على هجوم. راجع السيرفرات المذكورة.']};
+  function fmt(s) { return s >= 86400 ? Math.floor(s / 86400) + 'ي ' + Math.floor(s % 86400 / 3600) + 'س' : s >= 3600 ? Math.floor(s / 3600) + 'س ' + Math.floor(s % 3600 / 60) + 'د' : Math.floor(s / 60) + 'د'; }
+  async function load() {
+    try { var r = await fetch('/dev/api', {cache: 'no-store'}); var j = await r.json(); if (!r.ok) throw new Error(j.error || 'خطأ'); $('#loaderr').hidden = true; render(j); }
+    catch (e) { $('#loaderr').hidden = false; $('#loaderr').textContent = 'تعذر تحميل البيانات: ' + e.message; }
+  }
+  function render(D) {
+    var b = D.bot, t = D.threat, T = $('#threat'); T.className = 'devthreat ' + t.level;
+    fill(T, [h('h2', '', TH[t.level][0]), h('p', 'muted', TH[t.level][1]), t.signals.length ? h('ul', '', t.signals.map(function (s) { return h('li', '', s[1] + ': ' + s[2]); })) : null]);
+    var bad = D.guilds.filter(function (g) { return g.status !== 'ok'; }).length;
+    var tiles = [[b.latency < 0 ? '—' : b.latency + 'ms', 'سرعة الاستجابة'], [fmt(b.uptime), 'مدة التشغيل'], [b.guilds + ' (' + bad + ' فيها مشاكل)', 'السيرفرات'],
+      [b.users.toLocaleString('ar'), 'الأعضاء'], [b.cmds + ' / ' + b.errors, 'أوامر / أخطاء (5 د)'], [String(D.pending), 'تذاكر بانتظار مطوّر']];
+    fill($('#tiles'), tiles.map(function (x) { return h('div', 'tile', h('b', '', x[0]), h('span', '', x[1])); }));
+    var mx = Math.max(5, Math.max.apply(null, D.joins));
+    $('#sp').innerHTML = '<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="' +
+      D.joins.map(function (v, i) { return (i * 300 / 29).toFixed(1) + ',' + (66 - v / mx * 60).toFixed(1); }).join(' ') + '"/>';
+    $('#ver').textContent = b.name + ' · Python ' + b.py + ' · discord.py ' + b.dpy;
+  }
+  load(); setInterval(load, 6000);
+})();
+</script>
+{% endblock %}

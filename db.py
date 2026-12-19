@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+import hashlib
 import os
 import re
 import secrets
@@ -129,6 +130,24 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 CREATE INDEX IF NOT EXISTS ix_tickets_g ON tickets(guild_id, status);
 CREATE INDEX IF NOT EXISTS ix_tickets_s ON tickets(status, updated);
+CREATE TABLE IF NOT EXISTS security_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    actor_id INTEGER DEFAULT 0,
+    actor_name TEXT DEFAULT '',
+    action TEXT NOT NULL,
+    detail TEXT DEFAULT '',
+    ip TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_sl_ts ON security_log(ts);
+CREATE TABLE IF NOT EXISTS ticket_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL,
+    dev_id INTEGER NOT NULL,
+    action TEXT NOT NULL,                  -- claim | solve | release
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_tl_dev ON ticket_log(dev_id, action);
 CREATE TABLE IF NOT EXISTS ticket_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id INTEGER NOT NULL,
@@ -483,18 +502,25 @@ async def q_pop(bot_id: int, guild_id: int):
 
 
 # ══════════ جلسات الموقع ══════════
+def _sid_hash(sid: str) -> str:
+    """نخزّن بصمة المعرّف فقط، فلو تسربت القاعدة ما يقدر أحد يستخدم الجلسات"""
+    return hashlib.sha256(sid.encode("utf-8")).hexdigest()
+
+
 async def session_create(data: dict, ttl: int) -> str:
     sid = secrets.token_urlsafe(32)
     await _db.execute(
         "INSERT INTO sessions (sid, data, expires) VALUES (?,?,?)",
-        (sid, json.dumps(data, ensure_ascii=False), time.time() + ttl),
+        (_sid_hash(sid), json.dumps(data, ensure_ascii=False), time.time() + ttl),
     )
     await _db.commit()
     return sid
 
 
 async def session_get(sid: str):
-    async with _db.execute("SELECT data, expires FROM sessions WHERE sid=?", (sid,)) as cur:
+    if not sid or len(sid) > 200:
+        return None
+    async with _db.execute("SELECT data, expires FROM sessions WHERE sid=?", (_sid_hash(sid),)) as cur:
         r = await cur.fetchone()
     if not r:
         return None
@@ -505,8 +531,22 @@ async def session_get(sid: str):
 
 
 async def session_delete(sid: str):
-    await _db.execute("DELETE FROM sessions WHERE sid=?", (sid,))
+    await _db.execute("DELETE FROM sessions WHERE sid=?", (_sid_hash(sid),))
     await _db.commit()
+
+
+async def seclog_add(actor_id: int, actor_name: str, action: str, detail: str = "", ip: str = ""):
+    await _db.execute(
+        "INSERT INTO security_log (ts, actor_id, actor_name, action, detail, ip) VALUES (?,?,?,?,?,?)",
+        (time.time(), actor_id, str(actor_name)[:80], action, str(detail)[:300], str(ip)[:64]),
+    )
+    await _db.execute("DELETE FROM security_log WHERE ts < ?", (time.time() - 90 * 86400,))
+    await _db.commit()
+
+
+async def seclog_list(limit: int = 40) -> list:
+    async with _db.execute("SELECT * FROM security_log ORDER BY id DESC LIMIT ?", (limit,)) as cur:
+        return [dict(r) async for r in cur]
 
 
 # ══════════ مساعد الذكاء: نسخة سجل التدقيق + الملخصات اليومية ══════════
@@ -816,3 +856,41 @@ async def changes_list(guild_id: int, limit: int = 10, ticket_id: int = 0) -> li
         f"SELECT * FROM config_changes WHERE {where} ORDER BY id DESC LIMIT ?", params + [limit]
     ) as cur:
         return [dict(r) async for r in cur]
+
+
+async def dev_log_add(ticket_id: int, dev_id: int, action: str):
+    await _db.execute("INSERT INTO ticket_log (ticket_id, dev_id, action, ts) VALUES (?,?,?,?)",
+                      (ticket_id, dev_id, action, time.time()))
+    await _db.commit()
+
+
+async def dev_stats() -> dict:
+    """إحصائيات كل مطور: كم استلم، كم رد، كم حل، كم تخلى، كم تذكرة بيده الحين"""
+    out = {}
+
+    def row(uid):
+        return out.setdefault(uid, {"claimed": 0, "solved": 0, "released": 0, "replies": 0, "active": 0, "last": 0.0})
+
+    async with _db.execute("SELECT dev_id, action, COUNT(*), MAX(ts) FROM ticket_log GROUP BY dev_id, action") as cur:
+        async for uid, action, n, last in cur:
+            r = row(uid)
+            r[{"claim": "claimed", "solve": "solved", "release": "released"}.get(action, "claimed")] += n
+            r["last"] = max(r["last"], last or 0)
+    async with _db.execute(
+        "SELECT author_id, COUNT(*), MAX(ts) FROM ticket_messages WHERE role='dev' GROUP BY author_id"
+    ) as cur:
+        async for uid, n, last in cur:
+            r = row(uid)
+            r["replies"] = n
+            r["last"] = max(r["last"], last or 0)
+    async with _db.execute(
+        "SELECT assignee_id, COUNT(*) FROM tickets WHERE status='claimed' AND assignee_id>0 GROUP BY assignee_id"
+    ) as cur:
+        async for uid, n in cur:
+            row(uid)["active"] = n
+    return out
+
+
+async def ticket_totals() -> dict:
+    async with _db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status") as cur:
+        return {k: n async for k, n in cur}

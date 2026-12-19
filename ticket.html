@@ -43,7 +43,7 @@
     </div>
 
     {% macro act(name, label, cls='btn-ghost', ask='') %}
-    <form method="post" action="/support/{{ t.id }}/action" {% if ask %}onsubmit="return confirm('{{ ask }}')"{% endif %}>
+    <form method="post" action="/support/{{ t.id }}/action" {% if ask %}data-confirm="{{ ask }}"{% endif %}>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="{{ name }}">
       <button class="btn {{ cls }} btn-block" type="submit">{{ label }}</button>
     </form>
@@ -69,7 +69,7 @@
     <div class="card grant">
       <h3>🔑 طلب إذن تعديل</h3>
       <p class="small">المطوّر <b>{{ t.assignee_name }}</b> يطلب تعديل إعدادات البوت في هذا السيرفر.</p>
-      <p class="muted small"><b>يقدر:</b> يغيّر إعدادات البوت (روم التنبيهات، الحساسية، الحجر...).<br><b>ما يقدر:</b> يغيّر من يملك صلاحية القرارات، أو يشوف السجل والإحصائيات، أو يعطي نفسه أي صلاحية في ديسكورد. كل تعديل ينسجل ويوصلك.</p>
+      <p class="muted small"><b>يقدر:</b> يغيّر إعدادات البوت (روم التنبيهات، الحساسية، الحجر...).<br><b>ما يقدر:</b> يغيّر من يملك صلاحية القرارات، أو البوتات الموثوقة، أو يشوف السجل والإحصائيات، أو يعطي نفسه أي صلاحية في ديسكورد. كل تعديل ينسجل ويوصلك.</p>
       {% if is_owner %}
       <form method="post" action="/support/{{ t.id }}/action" class="acts">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -110,7 +110,7 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
+<script nonce="{{ nonce }}">
 (function () {
   var box = document.getElementById('msgs'), tid = {{ t.id }};
   var last = {{ msgs[-1].id if msgs else 0 }};

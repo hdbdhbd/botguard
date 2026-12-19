@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}السيرفرات · المطورين{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">🖥️ السيرفرات</h1>
+  <div id="loaderr" class="alert alert-danger" hidden></div>
+  <div class="dv-bar"><input id="q" type="search" placeholder="🔍 ابحث بالاسم أو الآيدي" aria-label="بحث"><span class="seg" id="gf"></span></div>
+  <div class="dv-list" id="gl"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+(function () {
+  var $ = function (s) { return document.querySelector(s); };
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function fill(box, items) { box.replaceChildren.apply(box, items); }
+  var CSRF = "{{ csrf }}", D = null, gf = 'all', opened = {};
+  var ST = {ok: ['●', 'سليم'], warn: ['▲', 'تنبيه'], bad: ['■', 'مشكلة']};
+  async function load() {
+    try { var r = await fetch('/dev/api', {cache: 'no-store'}); var j = await r.json(); if (!r.ok) throw new Error(j.error || 'خطأ'); D = j; $('#loaderr').hidden = true; render(); }
+    catch (e) { $('#loaderr').hidden = false; $('#loaderr').textContent = 'تعذر تحميل البيانات: ' + e.message; }
+  }
+  function render() {
+    var cnt = {ok: 0, warn: 0, bad: 0}; D.guilds.forEach(function (g) { cnt[g.status]++; });
+    fill($('#gf'), [['all', 'الكل', D.guilds.length], ['bad', 'مشاكل', cnt.bad], ['warn', 'تنبيه', cnt.warn], ['ok', 'سليمة', cnt.ok]].map(function (c) {
+      var a = h('a', gf === c[0] ? 'active' : '', c[1] + ' ' + c[2]); a.href = '#'; a.onclick = function (e) { e.preventDefault(); gf = c[0]; render(); }; return a;
+    }));
+    var q = $('#q').value.trim().toLowerCase();
+    var gs = D.guilds.filter(function (g) { return (gf === 'all' || g.status === gf) && (!q || g.name.toLowerCase().includes(q) || g.id.includes(q)); });
+    fill($('#gl'), gs.length ? gs.map(function (g) {
+      var head = h('button', 'dv-head', h('div', '', h('b', '', g.name), h('div', 'muted small', g.members.toLocaleString('ar') + ' عضو')),
+        h('span', 'pill st-' + g.status, ST[g.status][0] + ' ' + ST[g.status][1]));
+      head.setAttribute('aria-expanded', !!opened[g.id]);
+      head.onclick = function () { opened[g.id] = !opened[g.id]; render(); };
+      var card = h('div', 'dv-card', head);
+      if (opened[g.id]) {
+        var out = h('div', 'muted small mono'), box = h('div', 'dv-more',
+          h('ul', 'hl', g.issues.length ? g.issues.map(function (i) { return h('li', 'hl-' + i[0], (i[0] === 'bad' ? '■ ' : '▲ ') + i[1]); }) : [h('li', 'hl-ok', '● كل الفحوصات سليمة')]),
+          h('div', 'muted small mono', g.id));
+        if (D.invites) {
+          var bt = h('button', 'btn btn-ghost btn-sm', 'رابط دعوة مؤقت (10 دقايق)');
+          bt.onclick = async function () { var fd = new FormData(); fd.append('csrf', CSRF);
+            try { var r = await fetch('/dev/invite/' + g.id, {method: 'POST', body: fd}); var j = await r.json(); out.textContent = j.url || j.error; } catch (x) { out.textContent = 'تعذر الاتصال'; } };
+          box.append(bt, out);
+        }
+        card.append(box);
+      }
+      return card;
+    }) : [h('div', 'dv-empty', 'ما فيه سيرفرات مطابقة.')]);
+  }
+  $('#q').oninput = function () { if (D) render(); };
+  load(); setInterval(load, 8000);
+})();
+</script>
+{% endblock %}
