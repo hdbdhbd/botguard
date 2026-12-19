@@ -178,6 +178,9 @@ def parse_ids(text: str) -> list:
 
 async def init():
     global _db
+    folder = os.path.dirname(DB_PATH)
+    if folder:
+        os.makedirs(folder, exist_ok=True)  # لو المجلد (مثل /data) غير موجود ننشئه بدل ما ينهار البوت
     _db = await aiosqlite.connect(DB_PATH)
     _db.row_factory = aiosqlite.Row
     await _db.execute("PRAGMA journal_mode=WAL")
