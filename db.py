@@ -12,9 +12,92 @@ from datetime import datetime, timedelta, timezone
 
 import aiosqlite
 
+try:
+    from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+except ImportError:  # المكتبة غير مثبتة: يشتغل بدون تشفير
+    Fernet = None
+
 DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "botguard.db"))
 RETENTION_DAYS = 180  # البيانات الأقدم من هذي المدة تنحذف تلقائياً عند التشغيل
 AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365") or 365)  # مدة حفظ نسخة سجل التدقيق عندنا
+
+# ══════════ تشفير التذاكر (AES + توقيع، عبر Fernet) ══════════
+# المفتاح في متغير البيئة TICKET_KEY (مو في القاعدة): لو تسربت القاعدة أو النسخ الاحتياطية، التذاكر تبقى مشفّرة.
+# يقبل أكثر من مفتاح مفصولين بفاصلة: الأول للتشفير، والباقي لفك القديم (لتدوير المفتاح).
+_PREFIX = "enc1:"
+_KEYS = [k.strip() for k in os.getenv("TICKET_KEY", "").split(",") if k.strip()]
+_fernet = _primary = None
+if _KEYS:
+    if Fernet is None:
+        print("⚠️ TICKET_KEY مضبوط لكن مكتبة cryptography غير مثبتة: التذاكر بدون تشفير!")
+    else:
+        try:
+            _fernet = MultiFernet([Fernet(k.encode()) for k in _KEYS])
+            _primary = Fernet(_KEYS[0].encode())
+        except (ValueError, TypeError):
+            print("⚠️ TICKET_KEY غير صالح (لازم مفتاح مولّد من لوحة المطورين): التذاكر بدون تشفير!")
+            _fernet = _primary = None
+ENC_COLUMNS = (("tickets", "subject"), ("tickets", "health"), ("ticket_messages", "body"),
+               ("config_changes", "old"), ("config_changes", "new"))
+
+
+def crypto_enabled() -> bool:
+    return _fernet is not None
+
+
+def generate_key() -> str:
+    return Fernet.generate_key().decode() if Fernet else ""
+
+
+def _enc(text):
+    if _fernet is None or text is None:
+        return text
+    return _PREFIX + _fernet.encrypt(str(text).encode("utf-8")).decode("ascii")
+
+
+def _dec(text):
+    if not isinstance(text, str) or not text.startswith(_PREFIX):
+        return text
+    if _fernet is None:
+        return "🔒 [مشفّر: مفتاح التشفير غير مضبوط]"
+    try:
+        return _fernet.decrypt(text[len(_PREFIX):].encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError):
+        return "🔒 [تعذر فك التشفير: المفتاح غير صحيح]"
+
+
+async def crypto_migrate() -> int:
+    """يشفّر أي بيانات قديمة غير مشفّرة، ولو فيه أكثر من مفتاح يحدّث القديم للمفتاح الأول"""
+    if _fernet is None:
+        return 0
+    n = 0
+    for table, col in ENC_COLUMNS:
+        async with _db.execute(f"SELECT id, {col} FROM {table}") as cur:
+            rows = await cur.fetchall()
+        for r in rows:
+            v = r[1]
+            if v is None:
+                continue
+            if not v.startswith(_PREFIX):
+                new = _enc(v)
+            elif len(_KEYS) > 1:
+                token = v[len(_PREFIX):].encode("ascii")
+                try:
+                    _primary.decrypt(token)
+                    continue  # مشفّر أصلاً بالمفتاح الأول
+                except InvalidToken:
+                    pass
+                try:
+                    new = _PREFIX + _fernet.rotate(token).decode("ascii")
+                except InvalidToken:
+                    continue
+            else:
+                continue
+            await _db.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (new, r[0]))
+            n += 1
+    await _db.commit()
+    return n
+
 
 # الإعدادات الافتراضية لأي سيرفر جديد
 DEFAULTS = {
@@ -204,6 +287,11 @@ async def init():
     _db.row_factory = aiosqlite.Row
     await _db.execute("PRAGMA journal_mode=WAL")
     await _db.executescript(SCHEMA)
+    if _fernet is not None:
+        moved = await crypto_migrate()
+        print(f"🔐 تشفير التذاكر مفعّل" + (f" (تم تشفير/تحديث {moved} سجل)" if moved else ""))
+    else:
+        print("⚠️ تشفير التذاكر غير مفعّل: ولّد مفتاح من لوحة المطورين > المطورين وحطه في TICKET_KEY")
     cutoff = time.time() - RETENTION_DAYS * 86400
     await _db.execute("DELETE FROM events WHERE ts < ?", (cutoff,))
     await _db.execute("DELETE FROM joins WHERE ts < ?", (cutoff,))
@@ -730,8 +818,9 @@ async def dev_remove(user_id: int):
 
 def _ticket_row(r) -> dict:
     d = dict(r)
+    d["subject"] = _dec(d.get("subject"))
     try:
-        d["health"] = json.loads(d.get("health") or "[]")
+        d["health"] = json.loads(_dec(d.get("health")) or "[]")
     except json.JSONDecodeError:
         d["health"] = []
     return d
@@ -743,8 +832,8 @@ async def ticket_create(guild_id: int, guild_name: str, opener_id: int, opener_n
     cur = await _db.execute(
         "INSERT INTO tickets (guild_id, guild_name, opener_id, opener_name, category, subject, created, updated, health) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
-        (guild_id, guild_name, opener_id, opener_name, category, subject, now, now,
-         json.dumps(health, ensure_ascii=False)),
+        (guild_id, guild_name, opener_id, opener_name, category, _enc(subject), now, now,
+         _enc(json.dumps(health, ensure_ascii=False))),
     )
     await _db.commit()
     return cur.lastrowid
@@ -782,6 +871,8 @@ async def ticket_count_open(guild_id: int) -> int:
 
 async def ticket_update(tid: int, **fields):
     fields = {k: v for k, v in fields.items() if k in _TICKET_COLS}
+    if "subject" in fields:
+        fields["subject"] = _enc(fields["subject"])
     fields["updated"] = time.time()
     sets = ", ".join(f"{k}=?" for k in fields)
     await _db.execute(f"UPDATE tickets SET {sets} WHERE id=?", list(fields.values()) + [tid])
@@ -803,7 +894,7 @@ async def msg_add(tid: int, author_id: int, author_name: str, role: str, body: s
     now = time.time()
     cur = await _db.execute(
         "INSERT INTO ticket_messages (ticket_id, ts, author_id, author_name, role, body) VALUES (?,?,?,?,?,?)",
-        (tid, now, author_id, author_name, role, body),
+        (tid, now, author_id, author_name, role, _enc(body)),
     )
     await _db.execute("UPDATE tickets SET updated=? WHERE id=?", (now, tid))
     await _db.commit()
@@ -814,7 +905,7 @@ async def msgs_list(tid: int, after: int = 0, limit: int = 300) -> list:
     async with _db.execute(
         "SELECT * FROM ticket_messages WHERE ticket_id=? AND id>? ORDER BY id LIMIT ?", (tid, after, limit)
     ) as cur:
-        return [dict(r) async for r in cur]
+        return [{**dict(r), "body": _dec(r["body"])} async for r in cur]
 
 
 async def msg_count(tid: int) -> int:
@@ -842,7 +933,7 @@ async def change_add(rows: list):
         "INSERT INTO config_changes (guild_id, ts, actor_id, actor_name, ticket_id, via, field, old, new) "
         "VALUES (?,?,?,?,?,?,?,?,?)",
         [(r["guild_id"], now, r.get("actor_id", 0), r.get("actor_name", ""), r.get("ticket_id", 0),
-          r.get("via", ""), r["field"], r.get("old", ""), r.get("new", "")) for r in rows],
+          r.get("via", ""), r["field"], _enc(r.get("old", "")), _enc(r.get("new", ""))) for r in rows],
     )
     await _db.commit()
 
@@ -855,7 +946,7 @@ async def changes_list(guild_id: int, limit: int = 10, ticket_id: int = 0) -> li
     async with _db.execute(
         f"SELECT * FROM config_changes WHERE {where} ORDER BY id DESC LIMIT ?", params + [limit]
     ) as cur:
-        return [dict(r) async for r in cur]
+        return [{**dict(r), "old": _dec(r["old"]), "new": _dec(r["new"])} async for r in cur]
 
 
 async def dev_log_add(ticket_id: int, dev_id: int, action: str):

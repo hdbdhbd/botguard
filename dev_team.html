@@ -26,11 +26,27 @@
   </div>
   {% endif %}
 
+  <div class="card">
+    <h3>🔐 تشفير التذاكر
+      {% if crypto %}<span class="pill st-ok">● مفعّل</span>{% else %}<span class="pill st-bad">■ غير مفعّل</span>{% endif %}</h3>
+    {% if crypto %}
+    <p class="muted small">عناوين التذاكر والرسائل ولقطة فحص البوت وسجل التعديلات مخزّنة مشفّرة (AES) في قاعدة البيانات، والمفتاح في متغيرات Railway وليس في القاعدة. لو تسربت القاعدة أو نسخها، ما ينقرأ منها شي.</p>
+    {% else %}
+    <p class="muted small">التذاكر الحين مخزّنة بنص عادي. ولّد مفتاح، وضعه في Railway باسم <span class="mono">TICKET_KEY</span>، وبعد إعادة التشغيل تتشفّر كل التذاكر القديمة والجديدة تلقائياً.</p>
+    {% if is_super %}
+    <form method="post" action="/dev/ticket-key">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn btn-primary btn-sm" type="submit">توليد مفتاح تشفير</button>
+    </form>
+    {% else %}<p class="muted small">توليد المفتاح للمطوّر الرئيسي فقط.</p>{% endif %}
+    {% endif %}
+  </div>
+
   {% if is_super and seclog %}
   <details class="card">
     <summary><b>🔐 السجل الأمني (آخر {{ seclog|length }} حدث)</b></summary>
     <ul class="hl">
-      {% set names = {'dev_denied': '🚫 محاولة دخول لوحة المطورين', 'dev_added': '➕ إضافة مطوّر', 'dev_removed': '➖ إزالة مطوّر', 'invite_created': '🔗 رابط دعوة', 'ip_blocked': '⛔ حظر عنوان مؤقت', 'login_state_fail': '⚠️ فشل تحقق الدخول', 'cross_origin_blocked': '⚠️ طلب من موقع خارجي'} %}
+      {% set names = {'dev_denied': '🚫 محاولة دخول لوحة المطورين', 'ticket_key_generated': '🔑 توليد مفتاح تشفير', 'dev_added': '➕ إضافة مطوّر', 'dev_removed': '➖ إزالة مطوّر', 'invite_created': '🔗 رابط دعوة', 'ip_blocked': '⛔ حظر عنوان مؤقت', 'login_state_fail': '⚠️ فشل تحقق الدخول', 'cross_origin_blocked': '⚠️ طلب من موقع خارجي'} %}
       {% for e in seclog %}
       <li><b>{{ names.get(e.action, e.action) }}</b> {% if e.actor_name %}· {{ e.actor_name }}{% endif %}
         <div class="muted small mono">{{ e.detail }} {% if e.ip %}· {{ e.ip }}{% endif %} · <time data-ts="{{ e.ts }}"></time></div></li>

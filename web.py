@@ -752,7 +752,8 @@ def create_app(bot) -> web.Application:
         tid = await db.ticket_create(guild.id, guild.name, uid, name, category, subject, devstats.health_snapshot(guild))
         await db.msg_add(tid, uid, name, "owner" if uid == guild.owner_id else "staff", body)
         await sysmsg(tid, "تم فتح التذكرة وإرفاق فحص تلقائي لحالة البوت في سيرفرك. بانتظار أول مطوّر يستلمها.")
-        spawn(alert_devs(f"🆘 تذكرة جديدة #{tid} من سيرفر {guild.name}\n{CATEGORIES[category]}: {subject}\n{BASE_URL}/support/{tid}"))
+        detail = "" if db.crypto_enabled() else f"\n{CATEGORIES[category]}: {subject}"  # مع التشفير ما نكتب العنوان في ديسكورد
+        spawn(alert_devs(f"🆘 تذكرة جديدة #{tid} من سيرفر {guild.name}{detail}\n{BASE_URL}/support/{tid}"))
         return redirect(f"/support/{tid}")
 
     async def ticket_page(request):
@@ -941,7 +942,7 @@ def create_app(bot) -> web.Application:
         devs.sort(key=lambda d: (order[d["role"]], -d["claimed"]))
         tot = await db.ticket_totals()
         seclog = await db.seclog_list(40) if ctx["is_super"] else []
-        return render("dev_team.html", **ctx, seclog=seclog, devs=devs, totals=tot, total_all=sum(tot.values()),
+        return render("dev_team.html", **ctx, seclog=seclog, crypto=db.crypto_enabled(), devs=devs, totals=tot, total_all=sum(tot.values()),
                       sum_solved=sum(d["solved"] for d in devs), sum_replies=sum(d["replies"] for d in devs))
 
     async def dev_api(request):
@@ -983,6 +984,15 @@ def create_app(bot) -> web.Application:
                 await db.dev_remove(ids[0])
                 await db.seclog_add(uid, sess["user"]["name"], "dev_removed", str(ids[0]), client_ip(request))
         return redirect("/dev/team")
+
+    async def dev_genkey(request):
+        """يولّد مفتاح تشفير جديد ويعرضه مرة وحدة فقط (ما ينحفظ عندنا): تنسخه وتحطه في Railway"""
+        sess, uid = await require_dev(request)
+        if not devstats.is_super(uid):
+            raise Forbidden("توليد مفتاح التشفير للمطوّر الرئيسي فقط.")
+        check_csrf(sess, await request.post())
+        await db.seclog_add(uid, sess["user"]["name"], "ticket_key_generated", "", client_ip(request))
+        return render("dev_key.html", user=sess["user"], dtab="team", nav_open=0, key=db.generate_key())
 
     async def dev_invite(request):
         sess, uid = await require_dev(request)
@@ -1030,5 +1040,6 @@ def create_app(bot) -> web.Application:
     app.router.add_get("/dev/api/tickets", dev_api_tickets)
     app.router.add_post("/dev/team", dev_team)
     app.router.add_post("/dev/invite/{gid}", dev_invite)
+    app.router.add_post("/dev/ticket-key", dev_genkey)
     app.router.add_static("/static", str(BASE / "static"))
     return app

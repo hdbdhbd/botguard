@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}مفتاح التشفير{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">🔑 مفتاح تشفير التذاكر</h1>
+  <div class="alert alert-warn">⚠️ هذا المفتاح يظهر <b>مرة وحدة فقط</b> ولا نحفظه. انسخه الحين.</div>
+  <div class="card">
+    <p class="muted small">مفتاحك:</p>
+    <p class="mono" style="font-size:1.05rem;word-break:break-all;user-select:all">{{ key }}</p>
+  </div>
+  <div class="card">
+    <h3>وين تحطه؟</h3>
+    <ol class="small">
+      <li>افتح Railway ثم خدمة botguard ثم <b>Variables</b> ثم <b>New Variable</b>.</li>
+      <li>الاسم: <span class="mono">TICKET_KEY</span>، والقيمة: المفتاح اللي فوق، ثم Add.</li>
+      <li>انتظر النشر يخلص. بعدها تتشفّر كل التذاكر تلقائياً.</li>
+    </ol>
+    <p class="muted small">احتفظ بنسخة من المفتاح في مكان آمن (مدير كلمات مرور). <b>لو ضاع المفتاح أو غيّرته بدون ما تحتفظ بالقديم، التذاكر المشفّرة ما تنقرأ مرة ثانية.</b> ولا ترسله لأحد ولا تصوّره.</p>
+    <a class="btn btn-ghost" href="/dev/team">رجوع</a>
+  </div>
+</div>
+{% endblock %}
