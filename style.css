@@ -230,3 +230,10 @@ a.dv-card:hover { border-color: var(--accent); }
 .tile b { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 .tile span { color: var(--muted); font-size: .85rem; }
 .pane > .card + .muted, .pane .card { margin-bottom: .8rem; }
+
+/* ══════ صفحة فريق المطورين ══════ */
+.nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: .4rem; margin-top: .7rem; text-align: center; }
+.nums div { background: var(--card-2); border-radius: 10px; padding: .5rem .2rem; }
+.nums b { display: block; font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.nums span { color: var(--muted); font-size: .78rem; }
+.dv-nav { margin-bottom: 1rem; }

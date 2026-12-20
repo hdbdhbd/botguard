@@ -15,12 +15,14 @@ from urllib.parse import urlencode, urlparse
 import aiohttp
 import discord
 from aiohttp import web
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, TemplateNotFound, select_autoescape
 
 import db
 import devstats
 
 BASE = Path(__file__).parent
+# ملفات تُخدم من جذر المشروع لو انرفعت هناك بالغلط (بالاسم فقط، وما يتخدم أي ملف ثاني من الجذر)
+FLAT_STATIC = {"style.css", "app.js", "chart.umd.js"}
 SITE_NAME = os.getenv("BOT_NAME", "BotGuard")
 CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
 CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
@@ -101,6 +103,47 @@ def redirect(url: str) -> web.Response:
     return web.Response(status=303, headers={"Location": url})
 
 
+class _FlatLoader(FileSystemLoader):
+    """يقرأ قوالب *.html من جذر المشروع: لو ملف انرفع في الجذر بدل templates يشتغل وتغلب نسخته القديمة"""
+
+    def get_source(self, environment, template):
+        if "/" in template or "\\" in template or not template.endswith(".html"):
+            raise TemplateNotFound(template)
+        return super().get_source(environment, template)
+
+
+_DEV_NAV_FALLBACK = """<nav class="dv-tabs dv-nav" aria-label="أقسام لوحة المطورين">
+  <a class="{{ 'on' if dtab == 'tickets' else '' }}" href="/dev/tickets">🆘 التذاكر{% if nav_open %} <b>{{ nav_open }}</b>{% endif %}</a>
+  <a class="{{ 'on' if dtab == 'servers' else '' }}" href="/dev/servers">🖥️ السيرفرات</a>
+  <a class="{{ 'on' if dtab == 'team' else '' }}" href="/dev/team">👥 المطورين</a>
+  <a class="{{ 'on' if dtab == 'status' else '' }}" href="/dev/status">🛡️ حالة البوت</a>
+</nav>
+"""
+
+
+def make_env(base: Path) -> Environment:
+    return Environment(
+        loader=ChoiceLoader([
+            _FlatLoader(str(base)),                           # 1) الجذر (الأحدث لو انرفع هناك)
+            FileSystemLoader(str(base / "templates")),        # 2) مجلد templates
+            DictLoader({"_dev_nav.html": _DEV_NAV_FALLBACK}),  # 3) احتياط لو الملف ما انرفع
+        ]),
+        autoescape=select_autoescape(["html"]),
+    )
+
+
+async def static_file(request):
+    name = request.match_info["name"]
+    if "/" in name or "\\" in name or name.startswith("."):
+        raise web.HTTPNotFound()
+    folders = ((BASE, FLAT_STATIC), (BASE / "static", None))
+    for folder, allowed in folders:
+        f = folder / name
+        if (allowed is None or name in allowed) and f.is_file():
+            return web.FileResponse(f, headers={"Cache-Control": "public, max-age=300"})
+    raise web.HTTPNotFound()
+
+
 def client_ip(request) -> str:
     """عنوان الزائر خلف بروكسي Railway (X-Real-Ip أو آخر عنوان في X-Forwarded-For)"""
     real = request.headers.get("X-Real-Ip", "").strip()
@@ -118,7 +161,10 @@ def same(a, b) -> bool:
 
 
 def create_app(bot) -> web.Application:
-    env = Environment(loader=FileSystemLoader(str(BASE / "templates")), autoescape=select_autoescape(["html"]))
+    env = make_env(BASE)
+    dups = sorted(f.name for f in BASE.glob("*.html") if (BASE / "templates" / f.name).exists())
+    if dups:
+        print(f"ℹ️ قوالب موجودة في الجذر وفي templates (نسخة الجذر هي المستخدمة): {', '.join(dups)}")
     env.globals.update(
         site_name=SITE_NAME, EVENT_LABELS=EVENT_LABELS, LEVEL_LABELS=LEVEL_LABELS, invite_url=invite_url,
     )
@@ -1041,5 +1087,5 @@ def create_app(bot) -> web.Application:
     app.router.add_post("/dev/team", dev_team)
     app.router.add_post("/dev/invite/{gid}", dev_invite)
     app.router.add_post("/dev/ticket-key", dev_genkey)
-    app.router.add_static("/static", str(BASE / "static"))
+    app.router.add_get("/static/{name}", static_file)
     return app
