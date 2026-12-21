@@ -100,22 +100,24 @@
   </section>
 
   <section class="card">
-    <h3>🛡️ القبة الحديدية</h3>
+    <h3>🛡️ القبة الحديدية <span class="pill pill-gold">👑 بريميوم</span></h3>
+    {% set iron_off = locked or not prem.active %}
+    {% if not prem.active %}<div class="prem-lock"><span>🔒 القبة الحديدية ميزة بريميوم. إعداداتك محفوظة وترجع تشتغل أول ما يتفعّل الاشتراك.</span>{% if support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}</div>{% endif %}
     <p class="muted small">أي حساب جديد أصغر من العمر اللي تحدده ينطرد تلقائياً لحظة دخوله، ويوصله رسالة خاصة فيها التاريخ اللي يكتمل فيه عمر حسابه. تشتغل على الداخلين الجدد فقط، ولا تمس الأعضاء الموجودين.</p>
     <div class="grid grid-2">
       <label class="field"><span>الحالة</span>
-        <select name="iron_dome_mode" {{ 'disabled' if locked else '' }}>
+        <select name="iron_dome_mode" {{ 'disabled' if iron_off else '' }}>
           <option value="off" {{ 'selected' if s.iron_dome_mode == 'off' else '' }}>معطّلة</option>
           <option value="dry" {{ 'selected' if s.iron_dome_mode == 'dry' else '' }}>تجريبية: تسجّل مين كان بيُطرد بدون ما تطرد (أنصح فيها أول يومين)</option>
           <option value="on" {{ 'selected' if s.iron_dome_mode == 'on' else '' }}>فعّالة: تطرد فعلياً</option>
         </select>
       </label>
       <label class="field"><span>أقل عمر للحساب (أيام)</span>
-        <input type="number" name="iron_dome_min_days" min="1" max="90" value="{{ s.iron_dome_min_days }}" {{ 'disabled' if locked else '' }}>
+        <input type="number" name="iron_dome_min_days" min="1" max="90" value="{{ s.iron_dome_min_days }}" {{ 'disabled' if iron_off else '' }}>
       </label>
     </div>
     <label class="field"><span>قائمة الاستثناء (آيديات أشخاص ما ينطردون مهما كان عمر حسابهم)</span>
-      <textarea name="iron_dome_whitelist" rows="2" placeholder="الصق الآيديات هنا" {{ 'disabled' if locked else '' }}>{{ s.iron_dome_whitelist | join(' ') }}</textarea>
+      <textarea name="iron_dome_whitelist" rows="2" placeholder="الصق الآيديات هنا" {{ 'disabled' if iron_off else '' }}>{{ s.iron_dome_whitelist | join(' ') }}</textarea>
     </label>
     <small class="muted">ما تطرد: البوتات، مالك السيرفر، الأشخاص والرتب المخوّلة، ومن عنده Administrator أو Manage Server. ولازم يكون روم التنبيهات محدد وللبوت صلاحية الطرد، وإلا تشتغل تجريبي بس.</small>
   </section>

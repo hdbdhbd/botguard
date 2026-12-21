@@ -9,6 +9,20 @@
 {% endfor %}
 {% if warnings %}<p class="muted small">محتاج مساعدة في حل هذي المشاكل؟ <a href="/dashboard/{{ guild.id }}/support">اطلب مساعدة المطورين</a>.</p>{% endif %}
 
+<div class="card prem-banner {{ 'on' if prem.active else '' }}">
+  <div class="ico">{{ '👑' if prem.active else '🔒' }}</div>
+  <div class="txt">
+    {% if prem.active %}
+      <h3>بريميوم فعّال</h3>
+      <p>القبة الحديدية والمساعد الذكي مفتوحين لسيرفرك. ينتهي <time data-ts="{{ prem.expires }}"></time> (بعد {{ prem.days }} يوم).</p>
+    {% else %}
+      <h3>الخطة المجانية</h3>
+      <p>البريميوم يفتح القبة الحديدية (طرد الحسابات الجديدة تلقائياً) والمساعد الذكي <code>/ask</code> والمحادثة الصوتية.</p>
+    {% endif %}
+  </div>
+  {% if not prem.active and support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}
+</div>
+
 <div class="toolbar">
   <h2>الإحصائيات</h2>
   <div class="seg">
@@ -18,7 +32,7 @@
   </div>
 </div>
 
-<div class="grid grid-4">
+<div class="grid grid-4 stats-small">
   {% for icon, label, value, tone in cards %}
   <div class="card stat {{ tone }}">
     <div class="stat-icon">{{ icon }}</div>

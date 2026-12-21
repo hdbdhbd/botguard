@@ -22,6 +22,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 import db
+import premium
 
 # ══════════ الإعدادات (من ملف .env) ══════════
 CLAUDE_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -560,6 +561,9 @@ def _chunks(text: str, n: int = 1900):
 async def ask_cmd(interaction: discord.Interaction, question: str, public: bool = False):
     if not _is_auth(interaction.user):
         await interaction.response.send_message("⛔ هذا الأمر للإدارة المخوّلة فقط.", ephemeral=True)
+        return
+    if not db.premium_active(interaction.guild_id):
+        await interaction.response.send_message(premium.locked_text("المساعد الذكي"), ephemeral=True)
         return
     now = time.time()
     if now - _last_ask.get(interaction.user.id, 0) < COOLDOWN_SECONDS:

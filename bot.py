@@ -579,6 +579,11 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل إحصائيات المطورين: {e}")
     try:
+        import premium  # تنبيه مالك السيرفر قبل انتهاء البريميوم وعند انتهائه
+        await premium.setup(bot)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل البريميوم: {e}")
+    try:
         import backup  # نسخة احتياطية خارجية + استرجاع تلقائي لو القاعدة ضاعت
         await backup.setup(bot)
     except Exception as e:  # noqa: BLE001

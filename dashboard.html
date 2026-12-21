@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}سيرفراتك{% endblock %}
+{% block content %}
+<h1 class="page-title">سيرفراتك</h1>
+<p class="muted">تظهر هنا السيرفرات اللي عندك فيها صلاحية Manage Server أو Administrator.</p>
+
+{% if not guilds %}
+  <div class="card center-card">
+    <div class="big-emoji">📭</div>
+    <p>ما لقينا سيرفرات تقدر تديرها بحسابك.</p>
+  </div>
+{% else %}
+<div class="grid grid-3">
+  {% for g in guilds %}
+  <div class="card guild-card">
+    {% if g.premium %}<span class="pill pill-gold">👑 بريميوم</span>{% endif %}
+    {% if g.icon %}
+      <img class="guild-icon" src="https://cdn.discordapp.com/icons/{{ g.id }}/{{ g.icon }}.png?size=128" alt="">
+    {% else %}
+      <div class="guild-icon guild-icon-fallback">{{ g.name[:1] }}</div>
+    {% endif %}
+    <div class="guild-name">{{ g.name }}</div>
+    {% if g.in_bot %}
+      <a class="btn btn-primary btn-block" href="/dashboard/{{ g.id }}">فتح اللوحة</a>
+    {% else %}
+      <a class="btn btn-ghost btn-block" href="{{ g.invite }}" target="_blank" rel="noopener">أضف البوت</a>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

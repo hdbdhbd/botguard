@@ -20,6 +20,7 @@ from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, Temp
 import db
 import backup
 import devstats
+import premium
 
 BASE = Path(__file__).parent
 # ملفات تُخدم من جذر المشروع لو انرفعت هناك بالغلط (بالاسم فقط، وما يتخدم أي ملف ثاني من الجذر)
@@ -54,6 +55,7 @@ CATEGORIES = {
 TICKET_STATUS = {"open": "⏳ بانتظار مطوّر", "claimed": "🔧 قيد المعالجة", "solved": "✅ تم الحل", "closed": "⚫ مغلقة"}
 GRANT_OPTIONS = {"1h": 3600, "24h": 86400, "ticket": 0}
 GRANT_LABELS = {"1h": "ساعة وحدة", "24h": "24 ساعة", "ticket": "لين تنتهي التذكرة"}
+IRON_FIELDS = ("iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist")  # ميزة بريميوم
 LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids",
                 "iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist")  # قرارات الطرد للمالك فقط  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
 FIELD_LABELS = {
@@ -123,6 +125,7 @@ _DEV_NAV_FALLBACK = """<nav class="dv-tabs dv-nav" aria-label="أقسام لوح
   <a class="{{ 'on' if dtab == 'tickets' else '' }}" href="/dev/tickets">🆘 التذاكر{% if nav_open %} <b>{{ nav_open }}</b>{% endif %}</a>
   <a class="{{ 'on' if dtab == 'servers' else '' }}" href="/dev/servers">🖥️ السيرفرات</a>
   <a class="{{ 'on' if dtab == 'team' else '' }}" href="/dev/team">👥 المطورين</a>
+  <a class="{{ 'on' if dtab == 'premium' else '' }}" href="/dev/premium">👑 البريميوم</a>
   <a class="{{ 'on' if dtab == 'status' else '' }}" href="/dev/status">🛡️ حالة البوت</a>
 </nav>
 """
@@ -182,6 +185,10 @@ def create_app(bot) -> web.Application:
 
     def render(name: str, status: int = 200, **ctx) -> web.Response:
         ctx.setdefault("nonce", _nonce_var.get())
+        ctx.setdefault("support_url", premium.SUPPORT_URL)
+        g = ctx.get("guild")
+        if g is not None and "prem" not in ctx and hasattr(g, "id"):
+            ctx["prem"] = db.premium_info(g.id)
         u = ctx.get("user")
         ctx.setdefault("is_dev", bool(u and devstats.is_dev(int(u["id"]))))
         html = env.get_template(name).render(**ctx)
@@ -493,7 +500,8 @@ def create_app(bot) -> web.Application:
             perms = int(g.get("permissions") or 0)
             if g.get("owner") or perms & 0x8 or perms & 0x20:
                 gid = int(g["id"])
-                guilds.append({**g, "in_bot": bot.get_guild(gid) is not None, "invite": invite_url(gid)})
+                guilds.append({**g, "in_bot": bot.get_guild(gid) is not None, "invite": invite_url(gid),
+                               "premium": db.premium_active(gid)})
         guilds.sort(key=lambda x: (not x["in_bot"], x["name"].lower()))
         return render("dashboard.html", user=sess["user"], guilds=guilds)
 
@@ -639,6 +647,9 @@ def create_app(bot) -> web.Application:
         }
         if grant:  # المطور ما يغيّر من يملك الصلاحية في السيرفر
             for k in LOCKED_FIELDS:
+                patch.pop(k, None)
+        if not db.premium_active(guild.id):  # الميزات المدفوعة ما تتغير بدون اشتراك (وقيمها المحفوظة تبقى)
+            for k in IRON_FIELDS:
                 patch.pop(k, None)
         old = db.settings(guild.id)
         norm = lambda v: sorted(v) if isinstance(v, list) else v  # noqa: E731
@@ -980,6 +991,52 @@ def create_app(bot) -> web.Application:
     async def dev_tickets_page(request):
         return render("dev_tickets.html", **await dev_ctx(request, "tickets"))
 
+    async def dev_premium_page(request):
+        ctx = await dev_ctx(request, "premium")
+        now, rows = time.time(), []
+        for r in await db.premium_list():
+            g = bot.get_guild(r["guild_id"])
+            left = r["expires"] - now
+            rows.append({**r, "name": g.name if g else "سيرفر خارج البوت", "in_bot": g is not None,
+                         "members": g.member_count if g else 0, "left": left,
+                         "days": max(0, int(-(-left // 86400))) if left > 0 else 0,
+                         "status": "active" if left > 0 and left > 7 * 86400 else "soon" if left > 0 else "expired",
+                         "pct": max(0, min(100, int(left / (30 * 86400) * 100))) if left > 0 else 0})
+        rows.sort(key=lambda x: (x["status"] == "expired", x["left"]))
+        count = lambda st: sum(1 for x in rows if x["status"] == st)  # noqa: E731
+        return render("dev_premium.html", **ctx, rows=rows, n_active=count("active") + count("soon"), n_soon=count("soon"),
+                      n_expired=count("expired"), n_guilds=len(bot.guilds), ok=request.query.get("ok", ""), err=request.query.get("err", ""),
+                      guild_options=sorted(((g.name, g.id) for g in bot.guilds), key=lambda t: t[0].lower()))
+
+    async def dev_premium_action(request):
+        sess, uid = await require_dev(request)
+        if not devstats.is_super(uid):
+            raise Forbidden("إدارة البريميوم للمطوّر الرئيسي فقط.")
+        form = await request.post()
+        check_csrf(sess, form)
+        ids = db.parse_ids(str(form.get("guild", "")))[:1]
+        if not ids:
+            return redirect("/dev/premium?err=guild")
+        gid, name, act = ids[0], sess["user"]["name"], str(form.get("action", ""))
+        if act == "add":
+            try:
+                days = int(str(form.get("days", "0")))
+            except ValueError:
+                days = 0
+            if not 1 <= days <= 3650:
+                return redirect("/dev/premium?err=days")
+            exp = await db.premium_add(gid, days, uid, name, str(form.get("note", "")).strip())
+            await db.seclog_add(uid, name, "premium_added", f"{gid} +{days} يوم", client_ip(request))
+            g = bot.get_guild(gid)
+            if g:
+                spawn(dm(g.owner_id, f"👑 تم تفعيل البريميوم لسيرفرك **{g.name}** حتى <t:{int(exp)}:D>. استمتع بالمساعد الذكي والقبة الحديدية!"))
+        elif act == "cancel":
+            await db.premium_cancel(gid)
+            await db.seclog_add(uid, name, "premium_cancelled", str(gid), client_ip(request))
+        else:
+            return redirect("/dev/premium?err=action")
+        return redirect("/dev/premium?ok=1")
+
     async def dev_servers_page(request):
         return render("dev_servers.html", **await dev_ctx(request, "servers"))
 
@@ -1104,6 +1161,8 @@ def create_app(bot) -> web.Application:
     app.router.add_get("/dev", dev_home)
     app.router.add_get("/dev/tickets", dev_tickets_page)
     app.router.add_get("/dev/servers", dev_servers_page)
+    app.router.add_get("/dev/premium", dev_premium_page)
+    app.router.add_post("/dev/premium", dev_premium_action)
     app.router.add_get("/dev/team", dev_team_page)
     app.router.add_get("/dev/status", dev_status_page)
     app.router.add_get("/dev/api", dev_api)

@@ -220,6 +220,15 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 CREATE INDEX IF NOT EXISTS ix_tickets_g ON tickets(guild_id, status);
 CREATE INDEX IF NOT EXISTS ix_tickets_s ON tickets(status, updated);
+CREATE TABLE IF NOT EXISTS premium (
+    guild_id INTEGER PRIMARY KEY,
+    expires REAL NOT NULL,
+    granted_by INTEGER DEFAULT 0,
+    granted_name TEXT DEFAULT '',
+    note TEXT DEFAULT '',
+    created REAL,
+    updated REAL
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT DEFAULT ''
@@ -275,6 +284,7 @@ CREATE TABLE IF NOT EXISTS daily_summaries (
 
 _db = None
 _dirty = False                # فيه تغييرات جديدة تستاهل نسخة احتياطية
+_premium: dict = {}           # guild_id -> وقت انتهاء البريميوم (كاش)
 _dev_ids = set()            # المطورين المضافين من لوحة المطورين (كاش)
 _stored = {}                 # guild_id -> الإعدادات المحفوظة (كاش في الذاكرة)
 _raid_lock = asyncio.Lock()
@@ -317,6 +327,9 @@ async def init():
 
 
 async def load_cache():
+    _premium.clear()
+    async with _db.execute("SELECT guild_id, expires FROM premium") as cur:
+        _premium.update({r[0]: r[1] async for r in cur})
     async with _db.execute("SELECT user_id FROM developers") as cur:
         _dev_ids.update([r[0] async for r in cur])
     async with _db.execute("SELECT guild_id, data FROM guild_settings") as cur:
@@ -365,7 +378,7 @@ def storage_info() -> dict:
 
 
 # ══════════ النسخ الاحتياطي والاسترجاع ══════════
-BACKUP_CORE = ("guild_settings", "developers")
+BACKUP_CORE = ("guild_settings", "developers", "premium")
 BACKUP_TICKETS = ("tickets", "ticket_messages", "ticket_log", "config_changes")
 
 
@@ -1084,3 +1097,51 @@ async def dev_stats() -> dict:
 async def ticket_totals() -> dict:
     async with _db.execute("SELECT status, COUNT(*) FROM tickets GROUP BY status") as cur:
         return {k: n async for k, n in cur}
+
+
+# ══════════ البريميوم (اشتراك لكل سيرفر) ══════════
+def premium_active(guild_id: int) -> bool:
+    """القفل تلقائي: نقارن وقت الانتهاء بالوقت الحالي عند كل استخدام (ما نحتاج مهمة خلفية)"""
+    return _premium.get(guild_id, 0) > time.time()
+
+
+def premium_expires(guild_id: int) -> float:
+    return _premium.get(guild_id, 0.0)
+
+
+def premium_info(guild_id: int) -> dict:
+    exp = _premium.get(guild_id, 0.0)
+    left = exp - time.time()
+    return {"active": left > 0, "expires": exp, "days": max(0, int(-(-left // 86400))) if left > 0 else 0}
+
+
+async def premium_add(guild_id: int, days: int, by_id: int, by_name: str, note: str = "") -> float:
+    """يضيف مدة: لو عنده اشتراك ساري تنضاف بعد انتهائه، وإلا تبدأ من الحين"""
+    now = time.time()
+    expires = max(now, _premium.get(guild_id, 0.0)) + days * 86400
+    await _db.execute(
+        "INSERT INTO premium (guild_id, expires, granted_by, granted_name, note, created, updated) VALUES (?,?,?,?,?,?,?) "
+        "ON CONFLICT(guild_id) DO UPDATE SET expires=excluded.expires, granted_by=excluded.granted_by, "
+        "granted_name=excluded.granted_name, updated=excluded.updated, "
+        "note=CASE WHEN excluded.note != '' THEN excluded.note ELSE premium.note END",
+        (guild_id, expires, by_id, str(by_name)[:80], str(note)[:100], now, now),
+    )
+    await _db.commit()
+    _premium[guild_id] = expires
+    mark_dirty()
+    return expires
+
+
+async def premium_cancel(guild_id: int):
+    """يوقف الاشتراك فوراً (الإعدادات تبقى محفوظة وترجع لو جدّد)"""
+    now = time.time()
+    await _db.execute("UPDATE premium SET expires=?, updated=? WHERE guild_id=?", (now, now, guild_id))
+    await _db.commit()
+    if guild_id in _premium:
+        _premium[guild_id] = now
+    mark_dirty()
+
+
+async def premium_list() -> list:
+    async with _db.execute("SELECT * FROM premium ORDER BY expires DESC") as cur:
+        return [dict(r) async for r in cur]

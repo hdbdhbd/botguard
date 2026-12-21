@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d1b">
   <title>{% block title %}{{ site_name }}{% endblock %} · {{ site_name }}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,18 +13,18 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/">🛡️ {{ site_name }}</a>
-      <nav class="topnav">
+      <a class="brand" href="/"><span class="brand-mark">🛡️</span><span>{{ site_name }}</span></a>
+      <nav class="topnav" aria-label="القائمة الرئيسية">
         {% if user %}
           <a href="/dashboard">السيرفرات</a>
-          {% if is_dev %}<a href="/dev">🛠️ المطورين</a>{% endif %}
+          {% if is_dev %}<a class="nav-dev" href="/dev">🛠️ المطورين</a>{% endif %}
           <span class="user">
             {% if user.avatar %}
               <img src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png?size=64" alt="">
             {% else %}
               <span class="avatar-fallback">{{ user.name[:1] }}</span>
             {% endif %}
-            {{ user.name }}
+            <span class="uname">{{ user.name }}</span>
           </span>
           <a class="btn btn-ghost btn-sm" href="/logout">خروج</a>
         {% else %}
@@ -37,8 +38,13 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="footer">{{ site_name }} · الأوقات تظهر بتوقيت جهازك</footer>
+  <footer class="footer">🛡️ {{ site_name }} · حماية سيرفرك أولاً · الأوقات تظهر بتوقيت جهازك</footer>
   <script src="/static/app.js"></script>
+  <script nonce="{{ nonce }}">
+    document.querySelectorAll('.dv-tabs a.on, .tabs a.active').forEach(function (a) {
+      try { a.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch (e) {}
+    });
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

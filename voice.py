@@ -26,6 +26,8 @@ import httpx
 from discord import app_commands
 
 import assistant
+import db
+import premium
 
 try:  # مكتبة استقبال الصوت (تدعم تشفير DAVE) — اختيارية
     from discord_voice_reception import VoiceRecvClient
@@ -274,6 +276,9 @@ voice_group = app_commands.Group(name="voice", description="محادثة صوت�
 async def join_cmd(interaction: discord.Interaction, channel: discord.VoiceChannel):
     if not _is_auth(interaction.user):
         await interaction.response.send_message("⛔ هذا الأمر للإدارة المخوّلة فقط.", ephemeral=True)
+        return
+    if not db.premium_active(interaction.guild_id):
+        await interaction.response.send_message(premium.locked_text("المحادثة الصوتية مع المساعد"), ephemeral=True)
         return
     guild = interaction.guild
     if guild.id in SESSIONS:

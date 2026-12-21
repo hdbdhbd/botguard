@@ -33,8 +33,8 @@ _flush_tasks: dict = {}
 
 
 def feature_enabled(guild_id: int) -> bool:
-    """هنا يتركّب قفل البريميوم لاحقاً"""
-    return True
+    """القبة الحديدية ميزة بريميوم: تنقفل تلقائياً لما ينتهي الاشتراك وإعداداتها تبقى محفوظة"""
+    return db.premium_active(guild_id)
 
 
 def _allow(store: dict, key, limit: int, window: int = 60) -> bool:

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}البريميوم · المطورين{% endblock %}
+{% block content %}
+<div class="dv">
+  {% include "_dev_nav.html" %}
+  <h1 class="page-title">👑 البريميوم</h1>
+
+  {% if ok %}<div class="alert alert-ok">✅ تم الحفظ.</div>{% endif %}
+  {% if err %}<div class="alert alert-danger">{{ {'guild': 'اكتب آيدي سيرفر صحيح أو اختره من القائمة.', 'days': 'المدة لازم تكون بين 1 و3650 يوم.', 'action': 'إجراء غير معروف.'}.get(err, 'صار خطأ.') }}</div>{% endif %}
+
+  <div class="dv-tiles">
+    <div class="tile gold"><b>{{ n_active }}</b><span>سيرفرات مشتركة</span></div>
+    <div class="tile"><b>{{ n_soon }}</b><span>تنتهي خلال 7 أيام</span></div>
+    <div class="tile"><b>{{ n_expired }}</b><span>منتهية</span></div>
+    <div class="tile"><b>{{ n_guilds }}</b><span>كل سيرفرات البوت</span></div>
+  </div>
+
+  {% if is_super %}
+  <div class="card">
+    <h3>➕ إضافة أو تمديد اشتراك</h3>
+    <p class="muted small">لو السيرفر عنده اشتراك ساري، المدة تنضاف بعد انتهائه. وبعد الانتهاء تنقفل الميزات تلقائياً وتبقى إعداداته محفوظة.</p>
+    <form method="post" action="/dev/premium" class="settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+      <label class="field"><span>السيرفر</span>
+        <input name="guild" list="gl" inputmode="numeric" required placeholder="اختر من القائمة أو الصق آيدي السيرفر" autocomplete="off">
+        <datalist id="gl">{% for n, i in guild_options %}<option value="{{ i }}">{{ n }}</option>{% endfor %}</datalist>
+      </label>
+      <div class="grid grid-2">
+        <div class="field"><span>المدة (أيام)</span>
+          <input type="number" name="days" id="days" min="1" max="3650" value="30" required>
+          <div class="chips" id="presets">
+            <button type="button" data-d="7">7 أيام</button><button type="button" data-d="30">شهر</button>
+            <button type="button" data-d="90">3 أشهر</button><button type="button" data-d="365">سنة</button>
+          </div>
+        </div>
+        <label class="field"><span>ملاحظة (اختياري)</span><input name="note" maxlength="100" placeholder="مثلاً: دفع عن طريق ..."></label>
+      </div>
+      <div><button class="btn btn-gold" type="submit">👑 تفعيل / تمديد</button></div>
+    </form>
+  </div>
+  {% else %}
+  <div class="alert alert-warn">عرض فقط: إضافة الاشتراكات وإلغاؤها للمطوّر الرئيسي.</div>
+  {% endif %}
+
+  <div class="toolbar"><h2>الاشتراكات</h2><span class="muted small">{{ rows|length }} اشتراك</span></div>
+  <div class="dv-list">
+    {% for r in rows %}
+    <div class="card prem-row">
+      <div class="prem-top">
+        <div>
+          <b>{{ r.name }}</b>
+          {% if r.status == 'active' %}<span class="pill pill-gold">👑 فعّال</span>
+          {% elif r.status == 'soon' %}<span class="pill pill-medium">⏳ ينتهي قريباً</span>
+          {% else %}<span class="pill">⌛ منتهي</span>{% endif %}
+          <div class="muted small mono">{{ r.guild_id }}{% if r.in_bot %} · {{ r.members }} عضو{% endif %}</div>
+        </div>
+        <div class="muted small" style="text-align:end">
+          {% if r.status != 'expired' %}بقي <b>{{ r.days }}</b> يوم{% else %}انتهى{% endif %}
+          <div>{{ 'ينتهي' if r.status != 'expired' else 'كان ينتهي' }} <time data-ts="{{ r.expires }}"></time></div>
+        </div>
+      </div>
+      <div class="meter {{ 'soon' if r.status == 'soon' else 'expired' if r.status == 'expired' else '' }}"><span style="width: {{ r.pct }}%"></span></div>
+      <div class="dv-meta">
+        <span>أضافه: {{ r.granted_name or '—' }}</span>
+        {% if r.note %}<span>📝 {{ r.note }}</span>{% endif %}
+        {% if not r.in_bot %}<span class="warn">⚠️ البوت مو في هذا السيرفر</span>{% endif %}
+      </div>
+      {% if is_super %}
+      <div class="dev-tools">
+        {% for d in [30, 90] %}
+        <form method="post" action="/dev/premium" class="inline-form">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+          <input type="hidden" name="guild" value="{{ r.guild_id }}"><input type="hidden" name="days" value="{{ d }}">
+          <button class="btn btn-ghost btn-sm" type="submit">+{{ d }} يوم</button>
+        </form>
+        {% endfor %}
+        {% if r.status != 'expired' %}
+        <form method="post" action="/dev/premium" class="inline-form" data-confirm="تلغي اشتراك هذا السيرفر الحين؟ الميزات تنقفل فوراً.">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="cancel"><input type="hidden" name="guild" value="{{ r.guild_id }}">
+          <button class="btn btn-ghost btn-sm" type="submit">إلغاء الاشتراك</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="dv-empty">ما فيه اشتراكات بعد. أضف أول اشتراك من النموذج فوق 👑</div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+  (function () {
+    var box = document.getElementById('presets'), days = document.getElementById('days');
+    if (!box || !days) return;
+    box.addEventListener('click', function (e) {
+      var d = e.target.getAttribute && e.target.getAttribute('data-d');
+      if (d) days.value = d;
+    });
+  })();
+</script>
+{% endblock %}
