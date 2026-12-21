@@ -7,6 +7,7 @@
   <div id="loaderr" class="alert alert-danger" hidden></div>
   <div id="threat" class="devthreat" aria-live="polite"><h2>جاري التحميل...</h2></div>
   <div class="dv-tiles" id="tiles"></div>
+  <div class="card" id="store"></div>
   <div class="card"><div class="muted small">دخول الأعضاء للسيرفرات، آخر 30 دقيقة (كل نقطة = دقيقة)</div>
     <svg id="sp" viewBox="0 0 300 70" preserveAspectRatio="none" role="img" aria-label="رسم الدخول لكل دقيقة"></svg></div>
   <div class="muted small" id="ver"></div>
@@ -18,6 +19,25 @@
   var $ = function (s) { return document.querySelector(s); };
   function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
   function fill(box, items) { box.replaceChildren.apply(box, items); }
+  var CSRF = "{{ csrf }}", SUPER = {{ 'true' if is_super else 'false' }};
+  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? 'قبل ' + Math.round(s / 60) + ' د' : s < 129600 ? 'قبل ' + Math.round(s / 3600) + ' س' : 'قبل ' + Math.round(s / 86400) + ' ي'; }
+  function storage(st) {
+    var box = $('#store'), kids = [h('h3', '', '💾 التخزين والنسخ الاحتياطي ', h('span', 'pill ' + (st.persistent ? 'st-ok' : 'st-bad'), st.persistent ? '● دائم' : '■ مؤقت!'))];
+    if (!st.persistent) {
+      kids.push(h('div', 'alert alert-danger', 'القاعدة خارج Volume، فكل نشر جديد في Railway يمسح الإعدادات. الحل: في Railway اضغط New ثم Volume، واربطه بخدمة البوت على المسار /data (ما تحتاج متغيرات ثانية).'));
+    }
+    kids.push(h('div', 'muted small', 'المسار: ' + st.path + ' · الحجم: ' + Math.max(1, Math.round(st.size / 1024)) + ' ك.ب · سيرفرات محفوظة: ' + st.guilds + ' · مطورين: ' + st.devs));
+    kids.push(h('div', 'muted small', st.last_backup ? 'آخر نسخة احتياطية: ' + ago(st.last_backup) + ' (' + st.backup_where + ')' + (st.tickets_in_backup ? ' · تشمل التذاكر المشفّرة' : ' · الإعدادات فقط (فعّل تشفير التذاكر عشان تشملها)') : 'ما فيه نسخة احتياطية بعد' + (st.channel ? '' : ' · بتنرسل لخاص مالك التطبيق، أو حدد BACKUP_CHANNEL_ID لروم خاص')));
+    if (st.last_restore) kids.push(h('div', 'muted small', '♻️ آخر استرجاع تلقائي: ' + ago(st.last_restore)));
+    if (SUPER) {
+      var out = h('span', 'muted small'), bt = h('button', 'btn btn-ghost btn-sm', '📦 خذ نسخة الحين');
+      bt.onclick = async function () { bt.disabled = true; var fd = new FormData(); fd.append('csrf', CSRF);
+        try { var r = await fetch('/dev/backup', {method: 'POST', body: fd}); var j = await r.json(); out.textContent = ' ' + (j.msg || j.error || 'تم'); } catch (e) { out.textContent = ' تعذر الاتصال'; }
+        bt.disabled = false; };
+      kids.push(h('div', 'dev-tools', bt, out));
+    }
+    fill(box, kids);
+  }
   var TH = {normal: ['🟢 آمن', 'ما فيه مؤشرات هجوم الحين.'], elevated: ['🟠 تحذير', 'فيه مؤشرات تستحق المراقبة.'], attack: ['🔴 هجوم محتمل', 'مؤشرات قوية على هجوم. راجع السيرفرات المذكورة.']};
   function fmt(s) { return s >= 86400 ? Math.floor(s / 86400) + 'ي ' + Math.floor(s % 86400 / 3600) + 'س' : s >= 3600 ? Math.floor(s / 3600) + 'س ' + Math.floor(s % 3600 / 60) + 'د' : Math.floor(s / 60) + 'د'; }
   async function load() {
@@ -34,6 +54,7 @@
     var mx = Math.max(5, Math.max.apply(null, D.joins));
     $('#sp').innerHTML = '<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="' +
       D.joins.map(function (v, i) { return (i * 300 / 29).toFixed(1) + ',' + (66 - v / mx * 60).toFixed(1); }).join(' ') + '"/>';
+    if (D.storage) storage(D.storage);
     $('#ver').textContent = b.name + ' · Python ' + b.py + ' · discord.py ' + b.dpy;
   }
   load(); setInterval(load, 6000);

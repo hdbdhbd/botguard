@@ -46,7 +46,7 @@
   <details class="card">
     <summary><b>🔐 السجل الأمني (آخر {{ seclog|length }} حدث)</b></summary>
     <ul class="hl">
-      {% set names = {'dev_denied': '🚫 محاولة دخول لوحة المطورين', 'ticket_key_generated': '🔑 توليد مفتاح تشفير', 'dev_added': '➕ إضافة مطوّر', 'dev_removed': '➖ إزالة مطوّر', 'invite_created': '🔗 رابط دعوة', 'ip_blocked': '⛔ حظر عنوان مؤقت', 'login_state_fail': '⚠️ فشل تحقق الدخول', 'cross_origin_blocked': '⚠️ طلب من موقع خارجي'} %}
+      {% set names = {'dev_denied': '🚫 محاولة دخول لوحة المطورين', 'ticket_key_generated': '🔑 توليد مفتاح تشفير', 'manual_backup': '💾 نسخة احتياطية يدوية', 'dev_added': '➕ إضافة مطوّر', 'dev_removed': '➖ إزالة مطوّر', 'invite_created': '🔗 رابط دعوة', 'ip_blocked': '⛔ حظر عنوان مؤقت', 'login_state_fail': '⚠️ فشل تحقق الدخول', 'cross_origin_blocked': '⚠️ طلب من موقع خارجي'} %}
       {% for e in seclog %}
       <li><b>{{ names.get(e.action, e.action) }}</b> {% if e.actor_name %}· {{ e.actor_name }}{% endif %}
         <div class="muted small mono">{{ e.detail }} {% if e.ip %}· {{ e.ip }}{% endif %} · <time data-ts="{{ e.ts }}"></time></div></li>

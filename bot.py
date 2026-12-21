@@ -16,6 +16,7 @@ from discord.ext import commands
 
 import assistant
 import db
+import irondome
 import voice
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
@@ -578,6 +579,11 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل إحصائيات المطورين: {e}")
     try:
+        import backup  # نسخة احتياطية خارجية + استرجاع تلقائي لو القاعدة ضاعت
+        await backup.setup(bot)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل النسخ الاحتياطي: {e}")
+    try:
         if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
             guild = discord.Object(id=DEV_GUILD_ID)
             bot.tree.copy_global_to(guild=guild)
@@ -613,6 +619,8 @@ async def on_guild_join(guild: discord.Guild):
 @bot.event
 async def on_member_join(member: discord.Member):
     if not member.bot:
+        if await irondome.check_member(member, log_channel(member.guild)):
+            return  # انطرد بالقبة الحديدية: ما نكمل بقية الفحوصات
         await check_suspicious_member(member)
         return
 

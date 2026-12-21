@@ -18,6 +18,7 @@ from aiohttp import web
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, TemplateNotFound, select_autoescape
 
 import db
+import backup
 import devstats
 
 BASE = Path(__file__).parent
@@ -53,7 +54,8 @@ CATEGORIES = {
 TICKET_STATUS = {"open": "⏳ بانتظار مطوّر", "claimed": "🔧 قيد المعالجة", "solved": "✅ تم الحل", "closed": "⚫ مغلقة"}
 GRANT_OPTIONS = {"1h": 3600, "24h": 86400, "ticket": 0}
 GRANT_LABELS = {"1h": "ساعة وحدة", "24h": "24 ساعة", "ticket": "لين تنتهي التذكرة"}
-LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids")  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
+LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids",
+                "iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist")  # قرارات الطرد للمالك فقط  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
 FIELD_LABELS = {
     "log_channel_id": "روم التنبيهات", "admin_role_ids": "الرتب الإدارية", "admin_user_ids": "أشخاص مخوّلون",
     "command_channel_ids": "رومات الأوامر", "trusted_bot_ids": "البوتات الموثوقة",
@@ -62,6 +64,8 @@ FIELD_LABELS = {
     "new_account_days": "عمر الحساب الجديد (أيام)", "suspicion_threshold": "حد الشك",
     "high_score": "حد الخطورة العالية", "raid_count": "عدد حسابات الهجوم",
     "raid_window_seconds": "نافذة كشف الهجوم (ث)", "raid_cooldown_seconds": "تهدئة الهجوم (ث)",
+    "iron_dome_mode": "القبة الحديدية", "iron_dome_min_days": "القبة: أقل عمر للحساب (أيام)",
+    "iron_dome_whitelist": "القبة: قائمة الاستثناء",
 }
 
 EVENT_LABELS = {
@@ -73,6 +77,9 @@ EVENT_LABELS = {
     "ban": "🔨 حظر",
     "approve": "✅ سماح",
     "settings": "⚙️ تعديل إعدادات",
+    "irondome": "🛡️ القبة الحديدية (طرد)",
+    "irondome_dry": "🧪 القبة الحديدية (تجريبي)",
+    "irondome_fail": "⚠️ القبة الحديدية (فشل)",
     "dev_access": "🔑 إذن مطوّر",
 }
 LEVEL_LABELS = {"low": "سليم", "medium": "مشبوه", "high": "عالي الخطورة"}
@@ -626,6 +633,9 @@ def create_app(bot) -> web.Application:
             "raid_count": num("raid_count", 2, 50, 5),
             "raid_window_seconds": num("raid_window_seconds", 30, 3600, 180),
             "raid_cooldown_seconds": num("raid_cooldown_seconds", 60, 7200, 600),
+            "iron_dome_mode": form.get("iron_dome_mode") if form.get("iron_dome_mode") in ("off", "dry", "on") else "off",
+            "iron_dome_min_days": num("iron_dome_min_days", 1, 90, 7),
+            "iron_dome_whitelist": db.parse_ids(str(form.get("iron_dome_whitelist", "")))[:200],
         }
         if grant:  # المطور ما يغيّر من يملك الصلاحية في السيرفر
             for k in LOCKED_FIELDS:
@@ -672,6 +682,8 @@ def create_app(bot) -> web.Application:
             return "مفعّل" if val else "معطّل"
         if key == "adder_action":
             return "طرد البوت" if val == "kick_bot" else "تنبيه فقط"
+        if key == "iron_dome_mode":
+            return {"off": "معطّل", "dry": "تجريبي", "on": "فعّال"}.get(val, str(val))
         return str(val)[:200]
 
     async def record_changes(sess, guild, old: dict, patch: dict, changed: list, grant):
@@ -999,6 +1011,10 @@ def create_app(bot) -> web.Application:
         data = await cog.snapshot()
         data["pending"] = len(await db.tickets_list(statuses=("open",), limit=200))
         data["invites"] = ALLOW_INVITES
+        data["storage"] = {**db.storage_info(), "last_backup": float(await db.meta_get("last_backup_ts", "0") or 0),
+                           "backup_where": await db.meta_get("last_backup_where", ""),
+                           "last_restore": float(await db.meta_get("last_restore_ts", "0") or 0),
+                           "channel": bool(backup.CHANNEL_ID), "tickets_in_backup": db.crypto_enabled()}
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
     async def dev_api_tickets(request):
@@ -1039,6 +1055,14 @@ def create_app(bot) -> web.Application:
         check_csrf(sess, await request.post())
         await db.seclog_add(uid, sess["user"]["name"], "ticket_key_generated", "", client_ip(request))
         return render("dev_key.html", user=sess["user"], dtab="team", nav_open=0, key=db.generate_key())
+
+    async def dev_backup(request):
+        sess, uid = await require_dev(request)
+        if not devstats.is_super(uid):
+            raise Forbidden("النسخ الاحتياطي اليدوي للمطوّر الرئيسي فقط.")
+        check_csrf(sess, await request.post())
+        await db.seclog_add(uid, sess["user"]["name"], "manual_backup", "", client_ip(request))
+        return web.json_response({"msg": await backup.run_backup(bot, "يدوي")})
 
     async def dev_invite(request):
         sess, uid = await require_dev(request)
@@ -1087,5 +1111,6 @@ def create_app(bot) -> web.Application:
     app.router.add_post("/dev/team", dev_team)
     app.router.add_post("/dev/invite/{gid}", dev_invite)
     app.router.add_post("/dev/ticket-key", dev_genkey)
+    app.router.add_post("/dev/backup", dev_backup)
     app.router.add_get("/static/{name}", static_file)
     return app

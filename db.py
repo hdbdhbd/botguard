@@ -17,7 +17,11 @@ try:
 except ImportError:  # المكتبة غير مثبتة: يشتغل بدون تشفير
     Fernet = None
 
-DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "botguard.db"))
+# مسار القاعدة: DB_PATH لو محدد، وإلا داخل Volume في Railway تلقائياً (RAILWAY_VOLUME_MOUNT_PATH)، وإلا جنب الكود
+_VOLUME = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+DB_PATH = (os.getenv("DB_PATH", "").strip()
+           or (os.path.join(_VOLUME, "botguard.db") if _VOLUME
+               else os.path.join(os.path.dirname(os.path.abspath(__file__)), "botguard.db")))
 RETENTION_DAYS = 180  # البيانات الأقدم من هذي المدة تنحذف تلقائياً عند التشغيل
 AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "365") or 365)  # مدة حفظ نسخة سجل التدقيق عندنا
 
@@ -116,6 +120,9 @@ DEFAULTS = {
     "raid_count": 5,
     "raid_window_seconds": 180,
     "raid_cooldown_seconds": 600,
+    "iron_dome_mode": "off",          # off | dry (تجريبي) | on
+    "iron_dome_min_days": 7,
+    "iron_dome_whitelist": [],
 }
 
 SCHEMA = """
@@ -213,6 +220,10 @@ CREATE TABLE IF NOT EXISTS tickets (
 );
 CREATE INDEX IF NOT EXISTS ix_tickets_g ON tickets(guild_id, status);
 CREATE INDEX IF NOT EXISTS ix_tickets_s ON tickets(status, updated);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS security_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -263,6 +274,7 @@ CREATE TABLE IF NOT EXISTS daily_summaries (
 """
 
 _db = None
+_dirty = False                # فيه تغييرات جديدة تستاهل نسخة احتياطية
 _dev_ids = set()            # المطورين المضافين من لوحة المطورين (كاش)
 _stored = {}                 # guild_id -> الإعدادات المحفوظة (كاش في الذاكرة)
 _raid_lock = asyncio.Lock()
@@ -299,6 +311,12 @@ async def init():
     await _db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
     await _db.execute("DELETE FROM audit_events WHERE ts < ?", (time.time() - AUDIT_RETENTION_DAYS * 86400,))
     await _db.commit()
+    await load_cache()
+    if not await meta_get("first_boot"):
+        await meta_set("first_boot", str(time.time()))
+
+
+async def load_cache():
     async with _db.execute("SELECT user_id FROM developers") as cur:
         _dev_ids.update([r[0] async for r in cur])
     async with _db.execute("SELECT guild_id, data FROM guild_settings") as cur:
@@ -307,6 +325,83 @@ async def init():
                 _stored[row["guild_id"]] = json.loads(row["data"])
             except json.JSONDecodeError:
                 pass
+
+
+async def meta_get(key: str, default: str = "") -> str:
+    async with _db.execute("SELECT value FROM meta WHERE key=?", (key,)) as cur:
+        r = await cur.fetchone()
+    return r[0] if r else default
+
+
+async def meta_set(key: str, value: str):
+    await _db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+    await _db.commit()
+
+
+def mark_dirty():
+    global _dirty
+    _dirty = True
+
+
+def take_dirty() -> bool:
+    global _dirty
+    d, _dirty = _dirty, False
+    return d
+
+
+def looks_fresh() -> bool:
+    """قاعدة جديدة/فاضية: ما فيها إعدادات سيرفرات ولا مطورين (يعني ما فيها شي يستاهل النسخ، وممكن تنسترجع)"""
+    return not _stored and not _dev_ids
+
+
+def storage_info() -> dict:
+    """هل القاعدة على تخزين دائم؟ على Railway لازم تكون داخل Volume، وإلا تنمسح مع كل نشر"""
+    on_railway = any(os.getenv(k) for k in ("RAILWAY_ENVIRONMENT", "RAILWAY_PROJECT_ID", "RAILWAY_SERVICE_ID"))
+    path = os.path.abspath(DB_PATH)
+    in_volume = bool(_VOLUME) and path.startswith(os.path.abspath(_VOLUME) + os.sep)
+    return {"path": DB_PATH, "size": os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0,
+            "on_railway": on_railway, "volume": _VOLUME, "in_volume": in_volume,
+            "persistent": in_volume or not on_railway, "guilds": len(_stored), "devs": len(_dev_ids)}
+
+
+# ══════════ النسخ الاحتياطي والاسترجاع ══════════
+BACKUP_CORE = ("guild_settings", "developers")
+BACKUP_TICKETS = ("tickets", "ticket_messages", "ticket_log", "config_changes")
+
+
+async def export_tables(with_tickets: bool) -> dict:
+    out = {}
+    for table in BACKUP_CORE + (BACKUP_TICKETS if with_tickets else ()):
+        async with _db.execute(f"SELECT * FROM {table}") as cur:  # أسماء ثابتة من القائمة فوق
+            cols = [d[0] for d in cur.description]
+            out[table] = {"cols": cols, "rows": [list(r) for r in await cur.fetchall()]}
+    return out
+
+
+async def import_tables(tables: dict) -> dict:
+    """يرجّع بيانات من نسخة احتياطية. جداول وأعمدة معروفة فقط، ولا يستبدل شي موجود (OR IGNORE)"""
+    counts = {}
+    for table, blob in (tables or {}).items():
+        if table not in BACKUP_CORE + BACKUP_TICKETS or not isinstance(blob, dict):
+            continue
+        async with _db.execute(f"PRAGMA table_info({table})") as cur:
+            real = {r[1] for r in await cur.fetchall()}
+        cols = [c for c in blob.get("cols", []) if c in real]
+        idx = [i for i, c in enumerate(blob.get("cols", [])) if c in real]
+        if not cols:
+            continue
+        sql = f"INSERT OR IGNORE INTO {table} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})"
+        n = 0
+        for row in blob.get("rows", [])[:200000]:
+            try:
+                await _db.execute(sql, [row[i] for i in idx])
+                n += 1
+            except (aiosqlite.Error, IndexError):
+                continue
+        counts[table] = n
+    await _db.commit()
+    await load_cache()
+    return counts
 
 
 async def close():
@@ -328,6 +423,7 @@ async def save_settings(guild_id: int, patch: dict):
         (guild_id, json.dumps(stored, ensure_ascii=False)),
     )
     await _db.commit()
+    mark_dirty()
 
 
 # ══════════ السجل (الأحداث) ══════════
@@ -808,12 +904,14 @@ async def dev_add(user_id: int, name: str, added_by: int):
     )
     await _db.commit()
     _dev_ids.add(user_id)
+    mark_dirty()
 
 
 async def dev_remove(user_id: int):
     await _db.execute("DELETE FROM developers WHERE user_id=?", (user_id,))
     await _db.commit()
     _dev_ids.discard(user_id)
+    mark_dirty()
 
 
 def _ticket_row(r) -> dict:
@@ -836,6 +934,7 @@ async def ticket_create(guild_id: int, guild_name: str, opener_id: int, opener_n
          _enc(json.dumps(health, ensure_ascii=False))),
     )
     await _db.commit()
+    mark_dirty()
     return cur.lastrowid
 
 
