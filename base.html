@@ -14,10 +14,14 @@
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="/"><span class="brand-mark">🛡️</span><span>{{ site_name }}</span></a>
+      {% if user %}
       <nav class="topnav" aria-label="القائمة الرئيسية">
+        <a href="/dashboard">السيرفرات</a>
+        {% if is_dev %}<a class="nav-dev" href="/dev">🛠️ المطورين</a>{% endif %}
+      </nav>
+      {% endif %}
+      <div class="nav-end">
         {% if user %}
-          <a href="/dashboard">السيرفرات</a>
-          {% if is_dev %}<a class="nav-dev" href="/dev">🛠️ المطورين</a>{% endif %}
           <span class="user">
             {% if user.avatar %}
               <img src="https://cdn.discordapp.com/avatars/{{ user.id }}/{{ user.avatar }}.png?size=64" alt="">
@@ -30,7 +34,7 @@
         {% else %}
           <a class="btn btn-primary btn-sm" href="/login">تسجيل الدخول بديسكورد</a>
         {% endif %}
-      </nav>
+      </div>
     </div>
   </header>
 
