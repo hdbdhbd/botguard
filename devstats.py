@@ -71,26 +71,35 @@ def _count(dq: deque, sec: int) -> int:
 
 
 # ── فحص صحة البوت في سيرفر ──
-def check_guild(g: discord.Guild):
-    issues, me = [], g.me
+def guild_checks(g: discord.Guild) -> list:
+    """فحوصات مفصّلة بشكل [[الحالة، الاسم، التفصيل]]، والحالة: ok أو warn أو bad"""
+    me = g.me
     if g.unavailable or me is None:
-        return "bad", [["bad", "السيرفر غير متاح أو البوت غير ظاهر فيه"]]
-    p = me.guild_permissions
-    miss = [n for k, n in NEED.items() if not getattr(p, k) and not p.administrator]
-    if miss:
-        issues.append(["bad", "ينقصه: " + "، ".join(miss)])
+        return [["bad", "السيرفر", "غير متاح أو البوت غير ظاهر فيه"]]
+    p, out = me.guild_permissions, []
+    for key, name in NEED.items():
+        has = getattr(p, key) or p.administrator
+        out.append(["ok" if has else "bad", name, "موجودة" if has else "ناقصة"])
     cid = db.settings(g.id)["log_channel_id"]
     ch = g.get_channel(cid) if cid else None
     if not cid:
-        issues.append(["warn", "روم التنبيهات غير محدد"])
+        out.append(["warn", "روم التنبيهات", "غير محدد (يحدده صاحب السيرفر من الإعدادات)"])
     elif not isinstance(ch, discord.TextChannel):
-        issues.append(["bad", "روم التنبيهات محذوف"])
+        out.append(["bad", "روم التنبيهات", "محذوف أو ما يشوفه البوت"])
     else:
         cp = ch.permissions_for(me)
-        if not (cp.view_channel and cp.send_messages and cp.embed_links):
-            issues.append(["bad", "ما يقدر يرسل في روم التنبيهات"])
-    if me.top_role.position < max(1, len(g.roles) - 4):
-        issues.append(["warn", "رتبة البوت منخفضة (ممكن ما يقدر يطرد أو يحجر)"])
+        can = cp.view_channel and cp.send_messages and cp.embed_links
+        out.append(["ok" if can else "bad", "روم التنبيهات", f"#{ch.name}" + ("" if can else " (ما يقدر يرسل فيه)")])
+    # رتبة البوت: الطرد والحظر يشتغلون على أي عضو أقل من رتبته (والداخلين الجدد ما عندهم رتب)،
+    # فما نحذّر إلا لو رتبته في أسفل القائمة تماماً (يعني ممكن ما يقدر يحجر صلاحيات بوتات أضيفت)
+    pos, total = me.top_role.position, len(g.roles)
+    low = pos <= 1 and total > 2
+    out.append(["warn" if low else "ok", "رتبة البوت", f"{pos} من {total}" + (" (في أسفل القائمة، ارفعها)" if low else "")])
+    return out
+
+
+def check_guild(g: discord.Guild):
+    issues = [[sev, f"{label}: {detail}"] for sev, label, detail in guild_checks(g) if sev != "ok"]
     status = "bad" if any(i[0] == "bad" for i in issues) else "warn" if issues else "ok"
     return status, issues
 
@@ -180,7 +189,7 @@ class DevStats(commands.Cog):
         for g in self.bot.guilds:
             status, issues = check_guild(g)
             guilds.append({"id": str(g.id), "name": g.name, "members": g.member_count or 0,
-                           "owner": str(g.owner_id), "status": status, "issues": issues})
+                           "owner": str(g.owner_id), "status": status, "issues": issues, "checks": guild_checks(g)})
         guilds.sort(key=lambda x: {"bad": 0, "warn": 1, "ok": 2}[x["status"]])
         lat = self.bot.latency
         return {

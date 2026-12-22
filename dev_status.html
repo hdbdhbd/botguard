@@ -48,7 +48,7 @@
     var b = D.bot, t = D.threat, T = $('#threat'); T.className = 'devthreat ' + t.level;
     fill(T, [h('h2', '', TH[t.level][0]), h('p', 'muted', TH[t.level][1]), t.signals.length ? h('ul', '', t.signals.map(function (s) { return h('li', '', s[1] + ': ' + s[2]); })) : null]);
     var bad = D.guilds.filter(function (g) { return g.status !== 'ok'; }).length;
-    var tiles = [[b.latency < 0 ? '—' : b.latency + 'ms', 'سرعة الاستجابة'], [fmt(b.uptime), 'مدة التشغيل'], [b.guilds + ' (' + bad + ' فيها مشاكل)', 'السيرفرات'],
+    var tiles = [[b.latency < 0 ? '—' : b.latency + 'ms', 'سرعة الاستجابة'], [fmt(b.uptime), 'مدة التشغيل'], [b.guilds + ' (' + bad + ' فيها ملاحظات)', 'السيرفرات'],
       [b.users.toLocaleString('ar'), 'الأعضاء'], [b.cmds + ' / ' + b.errors, 'أوامر / أخطاء (5 د)'], [String(D.pending), 'تذاكر بانتظار مطوّر']];
     fill($('#tiles'), tiles.map(function (x) { return h('div', 'tile', h('b', '', x[0]), h('span', '', x[1])); }));
     var mx = Math.max(5, Math.max.apply(null, D.joins));

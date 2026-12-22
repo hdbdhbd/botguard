@@ -360,3 +360,4 @@ details.card summary { cursor: pointer; }
   .stat { padding: 1rem; } .stat-value { font-size: 1.7rem; }
   .guild-title { gap: .75rem; }
 }
+.dv-head .pill { flex: none; white-space: nowrap; margin: 0; }
