@@ -132,6 +132,8 @@ DEFAULTS = {
     "spam_mute_minutes": 10,
     "spam_warn_first": True,
     "spam_delete": True,
+    "iron_dome_captcha": True,        # تحقق بصورة أرقام قبل الطرد
+    "iron_dome_wait": 10,             # مهلة الإجابة (دقائق) وهو مكتوم
     "iron_dome_mode": "off",          # off | dry (تجريبي) | on
     "iron_dome_min_days": 7,
     "iron_dome_whitelist": [],
@@ -240,6 +242,15 @@ CREATE TABLE IF NOT EXISTS premium (
     note TEXT DEFAULT '',
     created REAL,
     updated REAL
+);
+CREATE TABLE IF NOT EXISTS iron_pending (
+    guild_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    attempts INTEGER DEFAULT 0,
+    created REAL NOT NULL,
+    expires REAL NOT NULL,
+    PRIMARY KEY (guild_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -1188,3 +1199,36 @@ async def guild_overview(guild_id: int, since: float) -> dict:
         r = await cur.fetchone()
         out["tickets_total"], out["tickets_open"] = r[0] or 0, r[1] or 0
     return out
+
+
+# ══════════ تحديات القبة الحديدية (تحقق قبل الطرد) ══════════
+async def iron_add(guild_id: int, user_id: int, code: str, wait_seconds: float):
+    now = time.time()
+    await _db.execute(
+        "INSERT OR REPLACE INTO iron_pending (guild_id, user_id, code, attempts, created, expires) VALUES (?,?,?,?,?,?)",
+        (guild_id, user_id, code, 0, now, now + wait_seconds),
+    )
+    await _db.commit()
+
+
+async def iron_for_user(user_id: int) -> list:
+    async with _db.execute("SELECT * FROM iron_pending WHERE user_id=? ORDER BY created", (user_id,)) as cur:
+        return [dict(r) async for r in cur]
+
+
+async def iron_bump(guild_id: int, user_id: int) -> int:
+    await _db.execute("UPDATE iron_pending SET attempts=attempts+1 WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+    await _db.commit()
+    async with _db.execute("SELECT attempts FROM iron_pending WHERE guild_id=? AND user_id=?", (guild_id, user_id)) as cur:
+        r = await cur.fetchone()
+    return r[0] if r else 0
+
+
+async def iron_delete(guild_id: int, user_id: int):
+    await _db.execute("DELETE FROM iron_pending WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+    await _db.commit()
+
+
+async def iron_expired(now: float = 0) -> list:
+    async with _db.execute("SELECT * FROM iron_pending WHERE expires<=?", (now or time.time(),)) as cur:
+        return [dict(r) async for r in cur]

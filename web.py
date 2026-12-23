@@ -55,9 +55,9 @@ CATEGORIES = {
 TICKET_STATUS = {"open": "⏳ بانتظار مطوّر", "claimed": "🔧 قيد المعالجة", "solved": "✅ تم الحل", "closed": "⚫ مغلقة"}
 GRANT_OPTIONS = {"1h": 3600, "24h": 86400, "ticket": 0}
 GRANT_LABELS = {"1h": "ساعة وحدة", "24h": "24 ساعة", "ticket": "لين تنتهي التذكرة"}
-IRON_FIELDS = ("iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist")  # ميزة بريميوم
+IRON_FIELDS = ("iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist", "iron_dome_captcha", "iron_dome_wait")  # ميزة بريميوم
 LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids",
-                "iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist")  # قرارات الطرد للمالك فقط  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
+                "iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist", "iron_dome_captcha", "iron_dome_wait")  # قرارات الطرد للمالك فقط  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
 FIELD_LABELS = {
     "log_channel_id": "روم التنبيهات", "admin_role_ids": "الرتب الإدارية", "admin_user_ids": "أشخاص مخوّلون",
     "command_channel_ids": "رومات الأوامر", "trusted_bot_ids": "البوتات الموثوقة",
@@ -67,7 +67,8 @@ FIELD_LABELS = {
     "high_score": "حد الخطورة العالية", "raid_count": "عدد حسابات الهجوم",
     "raid_window_seconds": "نافذة كشف الهجوم (ث)", "raid_cooldown_seconds": "تهدئة الهجوم (ث)",
     "iron_dome_mode": "القبة الحديدية", "iron_dome_min_days": "القبة: أقل عمر للحساب (أيام)",
-    "iron_dome_whitelist": "القبة: قائمة الاستثناء",
+    "iron_dome_whitelist": "القبة: قائمة الاستثناء", "iron_dome_captcha": "القبة: تحقق بالصورة",
+    "iron_dome_wait": "القبة: مهلة التحقق (دقائق)",
     "score_age1": "نقاط: حساب أقل من يوم", "score_new": "نقاط: حساب جديد", "score_noavatar": "نقاط: بدون صورة",
     "score_digits": "نقاط: اسم فيه أرقام", "spam_enabled": "مكافحة السبام", "spam_msgs": "السبام: عدد الرسائل",
     "spam_seconds": "السبام: الثواني", "spam_mute_minutes": "السبام: مدة الميوت (دقيقة)",
@@ -86,6 +87,8 @@ EVENT_LABELS = {
     "irondome": "🛡️ القبة الحديدية (طرد)",
     "irondome_dry": "🧪 القبة الحديدية (تجريبي)",
     "irondome_fail": "⚠️ القبة الحديدية (فشل)",
+    "irondome_challenge": "🔐 القبة: تحدي تحقق",
+    "irondome_pass": "✅ القبة: نجح التحقق",
     "spam_warn": "⚠️ تحذير سبام",
     "spam_mute": "🔇 ميوت سبام",
     "spam_fail": "⚠️ سبام (فشل الميوت)",
@@ -655,6 +658,7 @@ def create_app(bot) -> web.Application:
             "spam_mute_minutes": num("spam_mute_minutes", 1, 1440, 10),
             "iron_dome_mode": form.get("iron_dome_mode") if form.get("iron_dome_mode") in ("off", "dry", "on") else "off",
             "iron_dome_min_days": num("iron_dome_min_days", 1, 90, 7),
+            "iron_dome_captcha": "iron_dome_captcha" in form, "iron_dome_wait": num("iron_dome_wait", 2, 60, 10),
             "iron_dome_whitelist": db.parse_ids(str(form.get("iron_dome_whitelist", "")))[:200],
         }
         if patch["high_score"] <= patch["suspicion_threshold"]:  # حد الخطورة العالية لازم يكون أعلى من حد التنبيه

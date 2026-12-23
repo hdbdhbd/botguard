@@ -98,6 +98,9 @@ def guild_checks(g: discord.Guild) -> list:
         out.append(["ok" if has else "bad", "إسكات الأعضاء (للسبام)", "موجودة" if has else "ناقصة: مكافحة السبام ما راح تكتم أحد"])
         has = p.manage_messages or p.administrator
         out.append(["ok" if has else "warn", "حذف الرسائل (للسبام)", "موجودة" if has else "ناقصة: ما راح تنحذف رسائل السبام"])
+    if s.get("iron_dome_mode") == "on" and s.get("iron_dome_captcha"):  # القبة بالتحقق تحتاج الإسكات والطرد
+        has = p.moderate_members or p.administrator
+        out.append(["ok" if has else "bad", "إسكات الأعضاء (للقبة الحديدية)", "موجودة" if has else "ناقصة: القبة ما راح تشتغل فعلياً"])
     # رتبة البوت: الطرد والحظر يشتغلون على أي عضو أقل من رتبته (والداخلين الجدد ما عندهم رتب)،
     # فما نحذّر إلا لو رتبته في أسفل القائمة تماماً (يعني ممكن ما يقدر يحجر صلاحيات بوتات أضيفت)
     pos, total = me.top_role.position, len(g.roles)
@@ -123,7 +126,7 @@ async def guild_details(bot, g: discord.Guild) -> dict:
     ch = g.get_channel(s["log_channel_id"]) if s["log_channel_id"] else None
     locale = getattr(getattr(g, "preferred_locale", None), "value", None) or str(getattr(g, "preferred_locale", "—"))
     iron = {"off": "معطّلة", "dry": "تجريبية", "on": "فعّالة"}.get(s["iron_dome_mode"], "—")
-    iron += f" (أقل عمر {s['iron_dome_min_days']} يوم)" if s["iron_dome_mode"] != "off" else ""
+    iron += (f" (أقل عمر {s['iron_dome_min_days']} يوم" + ("، تحقق بالصورة" if s["iron_dome_captcha"] else "") + ")") if s["iron_dome_mode"] != "off" else ""
     sec = []
     sec.append(["عن السيرفر", [
         ["الأعضاء", f"{g.member_count or 0:,}"],

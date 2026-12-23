@@ -139,7 +139,7 @@
     <h3>🛡️ القبة الحديدية <span class="pill pill-gold">👑 بريميوم</span></h3>
     {% set iron_off = locked or not prem.active %}
     {% if not prem.active %}<div class="prem-lock"><span>🔒 القبة الحديدية ميزة بريميوم. إعداداتك محفوظة وترجع تشتغل أول ما يتفعّل الاشتراك.</span>{% if support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}</div>{% endif %}
-    <p class="muted small">أي حساب جديد أصغر من العمر اللي تحدده ينطرد تلقائياً لحظة دخوله، ويوصله رسالة خاصة فيها التاريخ اللي يكتمل فيه عمر حسابه. تشتغل على الداخلين الجدد فقط، ولا تمس الأعضاء الموجودين.</p>
+    <p class="muted small">أي حساب جديد أصغر من العمر اللي تحدده يمر بتحقق: ينكتم ويوصله خاص بصورة أرقام، ولو جاوب صح يبقى. ولو ما جاوب أو غلط 3 مرات ينطرد ويوصله التاريخ اللي يكتمل فيه عمر حسابه. تشتغل على الداخلين الجدد فقط، ولا تمس الأعضاء الموجودين.</p>
     <div class="grid grid-2">
       <label class="field"><span>الحالة</span>
         <select name="iron_dome_mode" {{ 'disabled' if iron_off else '' }}>
@@ -152,10 +152,14 @@
         <input type="number" name="iron_dome_min_days" min="1" max="90" value="{{ s.iron_dome_min_days }}" {{ 'disabled' if iron_off else '' }}>
       </label>
     </div>
+    <label class="switch"><input type="checkbox" name="iron_dome_captcha" {{ 'checked' if s.iron_dome_captcha else '' }} {{ 'disabled' if iron_off else '' }}><span>تحقق بصورة أرقام قبل الطرد: العضو ينكتم مؤقتاً ويوصله خاص فيه صورة أرقام، ولو كتبها صح يبقى، وإلا ينطرد</span></label>
+    <label class="field"><span>مهلة التحقق (دقائق)</span>
+      <input type="number" name="iron_dome_wait" min="2" max="60" value="{{ s.iron_dome_wait }}" {{ 'disabled' if iron_off else '' }}>
+    </label>
     <label class="field"><span>قائمة الاستثناء (آيديات أشخاص ما ينطردون مهما كان عمر حسابهم)</span>
       <textarea name="iron_dome_whitelist" rows="2" placeholder="الصق الآيديات هنا" {{ 'disabled' if iron_off else '' }}>{{ s.iron_dome_whitelist | join(' ') }}</textarea>
     </label>
-    <small class="muted">ما تطرد: البوتات، مالك السيرفر، الأشخاص والرتب المخوّلة، ومن عنده Administrator أو Manage Server. ولازم يكون روم التنبيهات محدد وللبوت صلاحية الطرد، وإلا تشتغل تجريبي بس.</small>
+    <small class="muted">ما تطرد: البوتات، مالك السيرفر، الأشخاص والرتب المخوّلة، ومن عنده Administrator أو Manage Server. ولازم يكون روم التنبيهات محدد وللبوت صلاحية الطرد وإسكات الأعضاء، وإلا تشتغل تجريبي بس.</small>
   </section>
 
   <section class="card">

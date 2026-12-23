@@ -14,17 +14,25 @@
 - أي خطأ داخلها ما يوقف البوت: ترجع وما تطرد أحد.
 """
 import asyncio
+import io
+import random
+import re
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
 import discord
+from discord.ext import tasks
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import db
 
 MODES = ("off", "dry", "on")
 DM_PER_MINUTE = 10
 LOG_PER_MINUTE = 5
+MAX_ATTEMPTS = 3
+_bot = None
 
 _dm = defaultdict(deque)
 _logs = defaultdict(deque)
@@ -106,6 +114,184 @@ async def _notify(guild_id: int, channel, embed: discord.Embed):
             _flush_tasks[guild_id] = asyncio.create_task(_flush_later(guild_id, channel))
 
 
+def make_captcha(code: str) -> bytes:
+    """صورة أرقام فيها تشويش خفيف (يقرأها الإنسان بسهولة ويصعب على قراءة آلية بسيطة)"""
+    n = len(code)
+    img = Image.new("RGB", (62 * n + 40, 112), (238, 241, 250))
+    d = ImageDraw.Draw(img)
+    for _ in range(16):
+        col = tuple(random.randint(120, 200) for _ in range(3))
+        d.line([(random.randint(0, img.width), random.randint(0, img.height)) for _ in range(2)], fill=col, width=random.randint(1, 3))
+    font = ImageFont.load_default(size=66)
+    for i, ch in enumerate(code):
+        tile = Image.new("RGBA", (86, 96), (0, 0, 0, 0))
+        ImageDraw.Draw(tile).text((14, 6), ch, font=font, fill=(26, 36, 92, 255))
+        tile = tile.rotate(random.randint(-20, 20), resample=Image.BICUBIC, expand=True)
+        img.paste(tile, (16 + i * 60 + random.randint(-4, 4), random.randint(0, 10)), tile)
+    for _ in range(260):
+        d.point((random.randint(0, img.width - 1), random.randint(0, img.height - 1)), fill=tuple(random.randint(90, 190) for _ in range(3)))
+    img = img.filter(ImageFilter.SMOOTH)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _log_channel(guild):
+    cid = db.settings(guild.id)["log_channel_id"]
+    ch = guild.get_channel(cid) if cid else None
+    return ch if isinstance(ch, discord.TextChannel) else None
+
+
+async def _kick(member, channel, days: int, ready_ts: int, base: str, headline: str, note: str = "") -> bool:
+    """رسالة خاصة (محدودة) بتاريخ الرجوع ثم طرد وتسجيل"""
+    guild = member.guild
+    dm_note = ""
+    if _allow(_dm, guild.id, DM_PER_MINUTE):
+        text = (f"مرحباً {member.name} 👋\n{headline}\n"
+                f"يكتمل عمر حسابك المطلوب ({days} يوم) في <t:{ready_ts}:D> (<t:{ready_ts}:R>).\n"
+                f"حاول الانضمام من جديد بعد هذا التاريخ ✅")
+        try:
+            await asyncio.wait_for(member.send(text), timeout=5)
+            dm_note = "أُرسلت ✅"
+        except (discord.HTTPException, asyncio.TimeoutError):
+            dm_note = "ما قدرنا نرسلها (الخاص مقفول) ⚠️"
+    else:
+        dm_note = "ما أُرسلت (حد الرسائل الخاصة) ⚠️"
+    try:
+        await member.kick(reason=f"القبة الحديدية: حساب أقل من {days} يوم" + (f" ({note})" if note else ""))
+    except discord.HTTPException as e:
+        await db.add_event(guild.id, "irondome_fail", target_id=member.id, target_name=str(member), level="medium",
+                           details=f"{base} | فشل الطرد: {type(e).__name__}")
+        await _notify(guild.id, channel, _embed(member, days, True, dm_note, ready_ts, "فشل الطرد: تأكد من صلاحيات ورتبة البوت"))
+        return False
+    await db.add_event(guild.id, "irondome", target_id=member.id, target_name=str(member), level="medium",
+                       details=f"{base} | الرسالة الخاصة: {dm_note}" + (f" | {note}" if note else ""))
+    await _notify(guild.id, channel, _embed(member, days, False, dm_note, ready_ts, note), )
+    return True
+
+
+async def _challenge(member, channel, s: dict, days: int, ready_ts: int, base: str) -> bool:
+    """يكتم العضو مؤقتاً ويرسل له صورة أرقام: يجاوب صح يبقى، وإلا ينطرد"""
+    guild, wait = member.guild, int(s["iron_dome_wait"])
+    code = "".join(secrets.choice("0123456789") for _ in range(5))
+    try:
+        await member.timeout(timedelta(minutes=wait + 1), reason="القبة الحديدية: تحقق من الحساب")
+    except discord.HTTPException as e:
+        await db.add_event(guild.id, "irondome_fail", target_id=member.id, target_name=str(member), level="medium",
+                           details=f"{base} | ما قدرنا نكتمه للتحقق: {type(e).__name__}")
+        await _notify(guild.id, channel, _embed(member, days, True, "", ready_ts, "ما قدرنا نكتم العضو: تأكد من صلاحية Moderate Members ورتبة البوت"))
+        return False
+    sent = False
+    if _allow(_dm, guild.id, DM_PER_MINUTE):
+        text = (f"مرحباً {member.name} 👋\nحسابك أقل من **{days} يوم**، وسيرفر **{guild.name}** يتحقق من الحسابات الجديدة.\n"
+                f"اكتب الأرقام اللي في الصورة هنا في الخاص خلال **{wait} دقائق** عشان تثبت إنك مو حساب وهمي، وإلا بيتم إخراجك.\n"
+                f"(لك {MAX_ATTEMPTS} محاولات)")
+        try:
+            await asyncio.wait_for(member.send(text, file=discord.File(io.BytesIO(make_captcha(code)), filename="verify.png")), timeout=8)
+            sent = True
+        except (discord.HTTPException, asyncio.TimeoutError):
+            pass
+    if not sent:
+        try:
+            await member.timeout(None)
+        except discord.HTTPException:
+            pass
+        return await _kick(member, channel, days, ready_ts, base,
+                           f"تم إخراجك من سيرفر **{guild.name}** لأن حسابك أقل من **{days} يوم**، وما قدرنا نرسل لك التحقق (الخاص مقفول).",
+                           "ما قدرنا نرسل التحقق")
+    await db.iron_add(guild.id, member.id, code, wait * 60)
+    await db.add_event(guild.id, "irondome_challenge", target_id=member.id, target_name=str(member), level="medium",
+                       details=f"{base} | أُرسل له تحقق، المهلة {wait} دقائق")
+    e = _embed(member, days, False, f"أُرسلت صورة تحقق، المهلة {wait} دقائق", ready_ts)
+    e.title, e.color = "🔐 القبة الحديدية: تحدي تحقق", discord.Color.blurple()
+    await _notify(guild.id, channel, e)
+    return True
+
+
+async def _resolve(row: dict, ok: bool, reason: str = "") -> bool:
+    """ينهي التحدي: نجاح (فك الميوت) أو فشل (طرد)"""
+    guild = _bot.get_guild(row["guild_id"]) if _bot else None
+    await db.iron_delete(row["guild_id"], row["user_id"])
+    if guild is None:
+        return False
+    member = guild.get_member(row["user_id"])
+    if member is None:
+        try:
+            member = await guild.fetch_member(row["user_id"])
+        except discord.HTTPException:
+            return False
+    s, channel = db.settings(guild.id), _log_channel(guild)
+    days = int(s["iron_dome_min_days"])
+    ready_ts = int((member.created_at + timedelta(days=days)).timestamp())
+    base = f"عمر الحساب {(discord.utils.utcnow() - member.created_at).total_seconds() / 86400:.1f} يوم، المطلوب {days}"
+    if ok:
+        try:
+            await member.timeout(None, reason="القبة الحديدية: نجح التحقق")
+        except discord.HTTPException:
+            pass
+        await db.add_event(guild.id, "irondome_pass", target_id=member.id, target_name=str(member), level="low", details=f"{base} | نجح التحقق")
+        e = _embed(member, days, False, "", ready_ts)
+        e.title, e.color = "✅ القبة الحديدية: نجح التحقق", discord.Color.green()
+        await _notify(guild.id, channel, e)
+        return True
+    if s["iron_dome_mode"] != "on" or not feature_enabled(guild.id):  # الإعدادات تغيّرت: نحرره بدون طرد
+        try:
+            await member.timeout(None)
+        except discord.HTTPException:
+            pass
+        return False
+    return await _kick(member, channel, days, ready_ts, base,
+                       f"تم إخراجك من سيرفر **{guild.name}** لأن حسابك أقل من **{days} يوم** و{reason}.", reason)
+
+
+async def handle_dm(message) -> bool:
+    """جواب التحقق في الخاص. يرجع True لو الرسالة كانت جواب تحقق"""
+    if message.guild is not None or message.author.bot:
+        return False
+    rows = await db.iron_for_user(message.author.id)
+    if not rows:
+        return False
+    answer = re.sub(r"\D", "", message.content or "")
+    if not answer:
+        await message.channel.send("اكتب **الأرقام** اللي في الصورة (بدون كلام).")
+        return True
+    now = time.time()
+    for row in rows:
+        if answer == row["code"] and now < row["expires"]:
+            if await _resolve(row, True):
+                await message.channel.send("✅ تم التحقق، تقدر تتحدث في السيرفر الحين.")
+            return True
+    left = MAX_ATTEMPTS
+    for row in rows:
+        n = await db.iron_bump(row["guild_id"], row["user_id"])
+        left = min(left, MAX_ATTEMPTS - n)
+        if n >= MAX_ATTEMPTS:
+            await _resolve(row, False, "استنفدت محاولات التحقق")
+    await message.channel.send("❌ الأرقام غلط." + (f" باقي لك {left} محاولة." if left > 0 else " انتهت محاولاتك."))
+    return True
+
+
+async def sweep():
+    """ينهي التحديات المنتهية: اللي ما جاوب ينطرد"""
+    for row in await db.iron_expired():
+        try:
+            await _resolve(row, False, "ما جاوبت على التحقق في الوقت المحدد")
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ [القبة الحديدية] sweep: {type(e).__name__}: {e}")
+
+
+@tasks.loop(seconds=20)
+async def _loop():
+    await sweep()
+
+
+async def setup(bot):
+    global _bot
+    _bot = bot
+    if not _loop.is_running():
+        _loop.start()
+
+
 async def check_member(member: discord.Member, channel) -> bool:
     """True = العضو انطرد (نوقف بقية الفحوصات). False = نكمل الفحوصات العادية"""
     try:
@@ -139,7 +325,9 @@ async def _check(member: discord.Member, channel) -> bool:
         if channel is None:
             mode, note = "dry", "روم التنبيهات غير محدد: وضع تجريبي (حدد الروم عشان يشتغل الطرد)"
         elif me is None or not me.guild_permissions.kick_members:
-            mode, note = "dry", "البوت ما عنده صلاحية Kick Members: وضع تجريبي"
+            mode, note = "dry", "البوت ما عنده صلاحية طرد الأعضاء: وضع تجريبي"
+        elif s.get("iron_dome_captcha") and not me.guild_permissions.moderate_members:
+            mode, note = "dry", "البوت ما عنده صلاحية إسكات الأعضاء (للتحقق): وضع تجريبي"
         elif member.top_role >= me.top_role:
             mode, note = "dry", "رتبة العضو أعلى من رتبة البوت: وضع تجريبي"
 
@@ -149,30 +337,7 @@ async def _check(member: discord.Member, channel) -> bool:
         await _notify(guild.id, channel, _embed(member, days, True, "", ready_ts, note))
         return False
 
-    # ── طرد فعلي: رسالة خاصة (محدودة) ثم طرد ──
-    dm_note = ""
-    if _allow(_dm, guild.id, DM_PER_MINUTE):
-        text = (f"مرحباً {member.name} 👋\n"
-                f"تم إخراجك تلقائياً من سيرفر **{guild.name}** لأن حسابك أقل من **{days} يوم**، وهذي سياسة حماية يحددها السيرفر.\n"
-                f"يكتمل عمر حسابك المطلوب في <t:{ready_ts}:D> (<t:{ready_ts}:R>).\n"
-                f"حاول الانضمام من جديد بعد هذا التاريخ ✅")
-        try:
-            await asyncio.wait_for(member.send(text), timeout=5)
-            dm_note = "أُرسلت ✅"
-        except (discord.HTTPException, asyncio.TimeoutError):
-            dm_note = "ما قدرنا نرسلها (الخاص مقفول) ⚠️"
-    else:
-        dm_note = "ما أُرسلت (حد الرسائل الخاصة) ⚠️"
-
-    try:
-        await member.kick(reason=f"القبة الحديدية: حساب أقل من {days} يوم")
-    except discord.HTTPException as e:
-        await db.add_event(guild.id, "irondome_fail", target_id=member.id, target_name=str(member), level="medium",
-                           details=f"{base} | فشل الطرد: {type(e).__name__}")
-        await _notify(guild.id, channel, _embed(member, days, True, dm_note, ready_ts, "فشل الطرد: تأكد من صلاحيات ورتبة البوت"))
-        return False
-
-    await db.add_event(guild.id, "irondome", target_id=member.id, target_name=str(member), level="medium",
-                       details=f"{base} | الرسالة الخاصة: {dm_note}")
-    await _notify(guild.id, channel, _embed(member, days, False, dm_note, ready_ts))
-    return True
+    if s.get("iron_dome_captcha"):
+        return await _challenge(member, channel, s, days, ready_ts, base)
+    return await _kick(member, channel, days, ready_ts, base,
+                       f"تم إخراجك تلقائياً من سيرفر **{guild.name}** لأن حسابك أقل من **{days} يوم**، وهذي سياسة حماية يحددها السيرفر.")

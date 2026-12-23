@@ -580,6 +580,10 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل إحصائيات المطورين: {e}")
     try:
+        await irondome.setup(bot)  # إنهاء تحديات التحقق المنتهية (الطرد لمن ما جاوب)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل القبة الحديدية: {e}")
+    try:
         import premium  # تنبيه مالك السيرفر قبل انتهاء البريميوم وعند انتهائه
         await premium.setup(bot)
     except Exception as e:  # noqa: BLE001
@@ -624,7 +628,11 @@ async def on_guild_join(guild: discord.Guild):
 
 async def _antispam_listener(message: discord.Message):
     """مكافحة السبام: ما نقرأ محتوى الرسائل، بس نعدّها (ما يحتاج Message Content)"""
-    if message.guild is None:
+    if message.guild is None:  # رسالة خاصة: ممكن تكون جواب تحقق القبة الحديدية
+        try:
+            await irondome.handle_dm(message)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ [القبة الحديدية] {type(e).__name__}: {e}")
         return
     try:
         await antispam.handle(message, log_channel(message.guild))
