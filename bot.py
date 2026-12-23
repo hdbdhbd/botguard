@@ -16,6 +16,7 @@ from discord.ext import commands
 
 import assistant
 import db
+import antispam
 import irondome
 import voice
 
@@ -332,18 +333,18 @@ def build_view(target_id: int, human: bool = False) -> discord.ui.View:
 def suspicion_score(age_days: float, has_avatar: bool, name: str, s: dict):
     score, reasons = 0, []
     if age_days < 1:
-        score += 3
-        reasons.append("🕒 الحساب أنشئ قبل أقل من يوم")
+        score += s["score_age1"]
+        reasons.append(f"🕒 الحساب أنشئ قبل أقل من يوم (+{s['score_age1']})")
     elif age_days < s["new_account_days"]:
-        score += 2
-        reasons.append(f"🕒 الحساب جديد (عمره {int(age_days)} يوم)")
+        score += s["score_new"]
+        reasons.append(f"🕒 الحساب جديد (عمره {int(age_days)} يوم) (+{s['score_new']})")
     if not has_avatar:
-        score += 1
-        reasons.append("🖼️ بدون صورة شخصية")
+        score += s["score_noavatar"]
+        reasons.append(f"🖼️ بدون صورة شخصية (+{s['score_noavatar']})")
     digits = sum(ch.isdigit() for ch in name)
     if digits >= 5 or re.search(r"\d{4,}$", name):
-        score += 1
-        reasons.append("🔢 الاسم فيه أرقام كثيرة")
+        score += s["score_digits"]
+        reasons.append(f"🔢 الاسم فيه أرقام كثيرة (+{s['score_digits']})")
     return score, reasons
 
 
@@ -619,6 +620,19 @@ async def on_guild_join(guild: discord.Guild):
             )
         except discord.HTTPException:
             pass
+
+
+async def _antispam_listener(message: discord.Message):
+    """مكافحة السبام: ما نقرأ محتوى الرسائل، بس نعدّها (ما يحتاج Message Content)"""
+    if message.guild is None:
+        return
+    try:
+        await antispam.handle(message, log_channel(message.guild))
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ [السبام] {type(e).__name__}: {e}")
+
+
+bot.add_listener(_antispam_listener, "on_message")
 
 
 @bot.event

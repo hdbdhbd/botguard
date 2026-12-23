@@ -70,7 +70,7 @@
       <h3>🔑 طلب إذن تعديل</h3>
       <p class="small">المطوّر <b>{{ t.assignee_name }}</b> يطلب تعديل إعدادات البوت في هذا السيرفر.</p>
       <p class="muted small"><b>يقدر:</b> يغيّر إعدادات البوت (روم التنبيهات، الحساسية، الحجر...).<br><b>ما يقدر:</b> يغيّر من يملك صلاحية القرارات، أو البوتات الموثوقة، أو يشوف السجل والإحصائيات، أو يعطي نفسه أي صلاحية في ديسكورد. كل تعديل ينسجل ويوصلك.</p>
-      {% if is_owner %}
+      {% if can_decide %}
       <form method="post" action="/support/{{ t.id }}/action" class="acts">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label class="field"><span>المدة</span>
@@ -80,7 +80,7 @@
         <button class="btn btn-ghost btn-block" name="action" value="deny_grant" type="submit">⛔ رفض</button>
       </form>
       {% else %}
-      <p class="muted small">القرار لمالك السيرفر فقط.</p>
+      <p class="muted small">القرار لصاحب التذكرة أو لمالك السيرفر.</p>
       {% endif %}
     </div>
     {% elif t.grant_status == 'active' %}
@@ -88,7 +88,7 @@
       <h3>🔓 إذن التعديل ساري</h3>
       <p class="muted small">{% if t.grant_expires %}ينتهي <time data-ts="{{ t.grant_expires }}"></time>{% else %}لين تنتهي التذكرة{% endif %}</p>
       {% if is_assignee %}<a class="btn btn-primary btn-block" href="/dashboard/{{ t.guild_id }}/settings">فتح إعدادات السيرفر</a>{% endif %}
-      {% if is_owner or is_assignee %}{{ act('revoke_grant', '🔒 سحب الإذن', 'btn-ghost', 'ينسحب الإذن فوراً. متأكد؟') }}{% endif %}
+      {% if can_decide or is_assignee %}{{ act('revoke_grant', '🔒 سحب الإذن', 'btn-ghost', 'ينسحب الإذن فوراً. متأكد؟') }}{% endif %}
     </div>
     {% endif %}
 

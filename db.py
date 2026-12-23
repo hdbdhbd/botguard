@@ -120,6 +120,18 @@ DEFAULTS = {
     "raid_count": 5,
     "raid_window_seconds": 180,
     "raid_cooldown_seconds": 600,
+    # جدول نقاط الحسابات المشبوهة (يحدده صاحب السيرفر)
+    "score_age1": 3,       # حساب أقل من يوم
+    "score_new": 2,        # حساب أقل من new_account_days
+    "score_noavatar": 1,   # بدون صورة
+    "score_digits": 1,     # اسم فيه أرقام كثيرة
+    # مكافحة السبام (مجانية)
+    "spam_enabled": False,
+    "spam_msgs": 4,
+    "spam_seconds": 2,
+    "spam_mute_minutes": 10,
+    "spam_warn_first": True,
+    "spam_delete": True,
     "iron_dome_mode": "off",          # off | dry (تجريبي) | on
     "iron_dome_min_days": 7,
     "iron_dome_whitelist": [],
@@ -1145,3 +1157,34 @@ async def premium_cancel(guild_id: int):
 async def premium_list() -> list:
     async with _db.execute("SELECT * FROM premium ORDER BY expires DESC") as cur:
         return [dict(r) async for r in cur]
+
+
+async def premium_get(guild_id: int):
+    async with _db.execute("SELECT * FROM premium WHERE guild_id=?", (guild_id,)) as cur:
+        r = await cur.fetchone()
+    return dict(r) if r else None
+
+
+async def guild_overview(guild_id: int, since: float) -> dict:
+    """أرقام سريعة لسيرفر واحد لصفحة المطورين: نشاط الفترة وآخر حدث وعدد التذاكر"""
+    out = {}
+    async with _db.execute("SELECT COUNT(*) FROM joins WHERE guild_id=? AND ts>=?", (guild_id, since)) as cur:
+        out["joins"] = (await cur.fetchone())[0]
+    async with _db.execute(
+        "SELECT COUNT(*) FROM joins WHERE guild_id=? AND ts>=? AND level IN ('medium','high')", (guild_id, since)
+    ) as cur:
+        out["suspicious"] = (await cur.fetchone())[0]
+    for key, types in (("kicks", ("kick", "irondome")), ("bans", ("ban",)), ("spam", ("spam_mute", "spam_warn"))):
+        async with _db.execute(
+            f"SELECT COUNT(*) FROM events WHERE guild_id=? AND ts>=? AND type IN ({','.join('?' * len(types))})",
+            (guild_id, since, *types),
+        ) as cur:
+            out[key] = (await cur.fetchone())[0]
+    async with _db.execute("SELECT MAX(ts) FROM events WHERE guild_id=?", (guild_id,)) as cur:
+        out["last_event"] = (await cur.fetchone())[0] or 0
+    async with _db.execute(
+        "SELECT COUNT(*), SUM(status IN ('open','claimed','solved')) FROM tickets WHERE guild_id=?", (guild_id,)
+    ) as cur:
+        r = await cur.fetchone()
+        out["tickets_total"], out["tickets_open"] = r[0] or 0, r[1] or 0
+    return out

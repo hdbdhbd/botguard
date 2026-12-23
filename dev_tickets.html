@@ -13,7 +13,7 @@
 <script nonce="{{ nonce }}">
 (function () {
   var $ = function (s) { return document.querySelector(s); };
-  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; (Array.isArray(k) ? k : [k]).forEach(function (x) { if (x != null) e.append(x); }); } return e; }
   function fill(box, items) { box.replaceChildren.apply(box, items); }
   var f = 'open', OPEN = [], CLOSED = [];
   var TS = {open: '⏳ بانتظار مطوّر', claimed: '🔧 قيد المعالجة', solved: '✅ تم الحل', closed: '⚫ مغلقة'};

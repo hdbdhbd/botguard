@@ -91,13 +91,49 @@
       <input type="checkbox" name="ping_for_suspicious" {{ 'checked' if s.ping_for_suspicious else '' }}>
       <span>منشن المالك مع كل تنبيه مشبوه</span>
     </label>
-    <div class="grid grid-3">
-      <label class="field"><span>الحساب الجديد (أيام)</span><input type="number" name="new_account_days" min="1" max="90" value="{{ s.new_account_days }}"></label>
-      <label class="field"><span>حد التنبيه (نقاط)</span><input type="number" name="suspicion_threshold" min="1" max="10" value="{{ s.suspicion_threshold }}"></label>
-      <label class="field"><span>حد "عالي الخطورة" (نقاط)</span><input type="number" name="high_score" min="1" max="15" value="{{ s.high_score }}"></label>
-    </div>
-    <small class="muted">قلّل حد التنبيه لو تبي حساسية أعلى.</small>
+    <label class="field"><span>الحساب الجديد (أيام): الحساب الأصغر من هذا العمر يعتبر "جديد"</span>
+      <input type="number" name="new_account_days" min="1" max="90" value="{{ s.new_account_days }}">
+    </label>
+    <small class="muted">النقاط وحدود التصنيف تحددها من بطاقة "جدول النقاط" تحت.</small>
   </section>
+
+  <section class="card">
+    <h3>📊 جدول النقاط</h3>
+    <p class="muted small">كل عضو جديد ياخذ نقاط حسب هذا الجدول، ومجموع نقاطه يحدد فئته. غيّر النقاط على كيفك (0 = ما تُحسب).</p>
+    <div class="table-wrap"><table class="table compact">
+      <thead><tr><th>العلامة</th><th>تنطبق لما...</th><th>النقاط</th></tr></thead>
+      <tbody>
+        <tr><td>🕒 حساب جديد جداً</td><td>عمر الحساب أقل من يوم</td><td><input type="number" class="pt" name="score_age1" min="0" max="10" value="{{ s.score_age1 }}"></td></tr>
+        <tr><td>🕒 حساب جديد</td><td>عمره أقل من {{ s.new_account_days }} يوم (وأكثر من يوم)</td><td><input type="number" class="pt" name="score_new" min="0" max="10" value="{{ s.score_new }}"></td></tr>
+        <tr><td>🖼️ بدون صورة</td><td>ما حط صورة شخصية</td><td><input type="number" class="pt" name="score_noavatar" min="0" max="10" value="{{ s.score_noavatar }}"></td></tr>
+        <tr><td>🔢 اسم فيه أرقام</td><td>5 أرقام أو أكثر، أو 4 أرقام في آخر الاسم</td><td><input type="number" class="pt" name="score_digits" min="0" max="10" value="{{ s.score_digits }}"></td></tr>
+      </tbody>
+    </table></div>
+    <h3 class="mt">🎯 الفئات حسب مجموع النقاط</h3>
+    <div class="grid grid-2">
+      <label class="field"><span>حد "مشبوه" (من كم نقطة)</span><input type="number" id="th1" name="suspicion_threshold" min="1" max="10" value="{{ s.suspicion_threshold }}"></label>
+      <label class="field"><span>حد "عالي الخطورة" (من كم نقطة)</span><input type="number" id="th2" name="high_score" min="1" max="15" value="{{ s.high_score }}"></label>
+    </div>
+    <div class="levelbar-preview">
+      <span class="pill pill-low" id="pv-low"></span><span class="pill pill-medium" id="pv-med"></span><span class="pill pill-high" id="pv-high"></span>
+    </div>
+    <small class="muted" id="pv-max"></small>
+  </section>
+
+  <section class="card">
+    <h3>🚫 مكافحة السبام <span class="pill pill-low">مجاني</span></h3>
+    <p class="muted small">لو أحد أرسل رسائل كثيرة بسرعة، ياخذ تحذير أو ميوت (Timeout). البوت ما يقرأ محتوى الرسائل، بس يعدّها.</p>
+    <label class="switch"><input type="checkbox" name="spam_enabled" {{ 'checked' if s.spam_enabled else '' }}><span>تفعيل مكافحة السبام</span></label>
+    <div class="grid grid-3">
+      <label class="field"><span>عدد الرسائل</span><input type="number" name="spam_msgs" min="2" max="20" value="{{ s.spam_msgs }}"></label>
+      <label class="field"><span>خلال (ثواني)</span><input type="number" name="spam_seconds" min="1" max="30" value="{{ s.spam_seconds }}"></label>
+      <label class="field"><span>مدة الميوت (دقائق)</span><input type="number" name="spam_mute_minutes" min="1" max="1440" value="{{ s.spam_mute_minutes }}"></label>
+    </div>
+    <label class="switch"><input type="checkbox" name="spam_warn_first" {{ 'checked' if s.spam_warn_first else '' }}><span>تحذير أول مرة قبل الميوت (لو طفيته ينكتم مباشرة)</span></label>
+    <label class="switch"><input type="checkbox" name="spam_delete" {{ 'checked' if s.spam_delete else '' }}><span>حذف رسائل السبام</span></label>
+    <small class="muted">مثال: {{ s.spam_msgs }} رسائل خلال {{ s.spam_seconds }} ثانية = {{ 'تحذير ثم ميوت' if s.spam_warn_first else 'ميوت مباشر' }} {{ s.spam_mute_minutes }} دقيقة. ما تُطبّق على البوتات ولا المالك ولا المخوّلين ولا من عنده صلاحيات إشراف. يحتاج البوت صلاحية "إسكات الأعضاء" (Timeout) ورتبة أعلى من العضو، وصلاحية "إدارة الرسائل" للحذف.</small>
+  </section>
+
 
   <section class="card">
     <h3>🛡️ القبة الحديدية <span class="pill pill-gold">👑 بريميوم</span></h3>
@@ -159,4 +195,23 @@
   </table></div>
 </section>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ nonce }}">
+  (function () {
+    var th1 = document.getElementById('th1'), th2 = document.getElementById('th2'), pts = document.querySelectorAll('.pt');
+    if (!th1 || !th2) return;
+    function v(e) { return parseInt(e.value, 10) || 0; }
+    function draw() {
+      var a = v(th1), b = Math.max(v(th2), a + 1), p = {}; pts.forEach(function (e) { p[e.name] = v(e); });
+      var mx = Math.max(p.score_age1, p.score_new) + p.score_noavatar + p.score_digits;
+      document.getElementById('pv-low').textContent = '🟢 سليم: 0 إلى ' + Math.max(0, a - 1);
+      document.getElementById('pv-med').textContent = '🟡 مشبوه: ' + a + ' إلى ' + (b - 1);
+      document.getElementById('pv-high').textContent = '🔴 عالي الخطورة: ' + b + ' فأكثر';
+      document.getElementById('pv-max').textContent = 'أعلى مجموع ممكن حسب الجدول: ' + mx + ' نقطة' + (mx < b ? ' (تنبيه: ما فيه أحد راح يوصل لفئة عالي الخطورة!)' : '');
+    }
+    [th1, th2].concat(Array.prototype.slice.call(pts)).forEach(function (e) { e.addEventListener('input', draw); });
+    draw();
+  })();
+</script>
 {% endblock %}

@@ -17,7 +17,7 @@
 <script nonce="{{ nonce }}">
 (function () {
   var $ = function (s) { return document.querySelector(s); };
-  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; (Array.isArray(k) ? k : [k]).forEach(function (x) { if (x != null) e.append(x); }); } return e; }
   function fill(box, items) { box.replaceChildren.apply(box, items); }
   var CSRF = "{{ csrf }}", SUPER = {{ 'true' if is_super else 'false' }};
   function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? 'قبل ' + Math.round(s / 60) + ' د' : s < 129600 ? 'قبل ' + Math.round(s / 3600) + ' س' : 'قبل ' + Math.round(s / 86400) + ' ي'; }
@@ -26,7 +26,8 @@
     if (!st.persistent) {
       kids.push(h('div', 'alert alert-danger', 'القاعدة خارج Volume، فكل نشر جديد في Railway يمسح الإعدادات. الحل: في Railway اضغط New ثم Volume، واربطه بخدمة البوت على المسار /data (ما تحتاج متغيرات ثانية).'));
     }
-    kids.push(h('div', 'muted small', 'المسار: ' + st.path + ' · الحجم: ' + Math.max(1, Math.round(st.size / 1024)) + ' ك.ب · سيرفرات محفوظة: ' + st.guilds + ' · مطورين: ' + st.devs));
+    kids.push(h('div', 'muted small', 'سيرفرات محفوظة: ' + st.guilds + ' · مطورين: ' + st.devs + ' · حجم القاعدة: ' + Math.max(1, Math.round(st.size / 1024)) + ' ك.ب'));
+    kids.push(h('details', 'tech', h('summary', '', 'معلومات تقنية'), h('div', 'muted small mono', st.path)));
     kids.push(h('div', 'muted small', st.last_backup ? 'آخر نسخة احتياطية: ' + ago(st.last_backup) + ' (' + st.backup_where + ')' + (st.tickets_in_backup ? ' · تشمل التذاكر المشفّرة' : ' · الإعدادات فقط (فعّل تشفير التذاكر عشان تشملها)') : 'ما فيه نسخة احتياطية بعد' + (st.channel ? '' : ' · بتنرسل لخاص مالك التطبيق، أو حدد BACKUP_CHANNEL_ID لروم خاص')));
     if (st.last_restore) kids.push(h('div', 'muted small', '♻️ آخر استرجاع تلقائي: ' + ago(st.last_restore)));
     if (SUPER) {
@@ -55,7 +56,7 @@
     $('#sp').innerHTML = '<polyline fill="none" stroke="#5865f2" stroke-width="2" vector-effect="non-scaling-stroke" points="' +
       D.joins.map(function (v, i) { return (i * 300 / 29).toFixed(1) + ',' + (66 - v / mx * 60).toFixed(1); }).join(' ') + '"/>';
     if (D.storage) storage(D.storage);
-    $('#ver').textContent = b.name + ' · Python ' + b.py + ' · discord.py ' + b.dpy;
+    $('#ver').replaceChildren(h('details', 'tech', h('summary', '', 'معلومات تقنية'), h('div', 'muted small mono', b.name + ' · Python ' + b.py + ' · discord.py ' + b.dpy)));
   }
   load(); setInterval(load, 6000);
 })();

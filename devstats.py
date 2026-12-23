@@ -25,8 +25,10 @@ JOIN_FLOOD = 15    # دخول خلال 5 دقايق في سيرفر واحد
 SUSP_RAID = 8      # حسابات مشبوهة خلال 10 دقايق
 ERR_BURST = 10     # أخطاء أوامر خلال 5 دقايق
 GUILD_BURST = 5    # سيرفرات أضافت البوت خلال 10 دقايق
-NEED = {"manage_roles": "Manage Roles", "kick_members": "Kick Members",
-        "ban_members": "Ban Members", "view_audit_log": "View Audit Log"}
+NEED = {"manage_roles": "إدارة الرتب", "kick_members": "طرد الأعضاء",
+        "ban_members": "حظر الأعضاء", "view_audit_log": "عرض سجل التدقيق"}
+LOCALES = {"ar": "العربية", "en-US": "English (US)", "en-GB": "English (UK)", "fr": "Français", "tr": "Türkçe", "es-ES": "Español",
+           "de": "Deutsch", "ru": "Русский", "id": "Indonesia", "ur": "اردو"}
 
 # ── من هو المطور ──
 _owner_ids: set = set()   # مالك التطبيق أو مالك الفريق (يقدر يضيف ويشيل مطورين)
@@ -90,6 +92,12 @@ def guild_checks(g: discord.Guild) -> list:
         cp = ch.permissions_for(me)
         can = cp.view_channel and cp.send_messages and cp.embed_links
         out.append(["ok" if can else "bad", "روم التنبيهات", f"#{ch.name}" + ("" if can else " (ما يقدر يرسل فيه)")])
+    s = db.settings(g.id)
+    if s.get("spam_enabled"):  # مكافحة السبام مفعّلة: لازم صلاحيات الإسكات والحذف
+        has = p.moderate_members or p.administrator
+        out.append(["ok" if has else "bad", "إسكات الأعضاء (للسبام)", "موجودة" if has else "ناقصة: مكافحة السبام ما راح تكتم أحد"])
+        has = p.manage_messages or p.administrator
+        out.append(["ok" if has else "warn", "حذف الرسائل (للسبام)", "موجودة" if has else "ناقصة: ما راح تنحذف رسائل السبام"])
     # رتبة البوت: الطرد والحظر يشتغلون على أي عضو أقل من رتبته (والداخلين الجدد ما عندهم رتب)،
     # فما نحذّر إلا لو رتبته في أسفل القائمة تماماً (يعني ممكن ما يقدر يحجر صلاحيات بوتات أضيفت)
     pos, total = me.top_role.position, len(g.roles)
@@ -102,6 +110,55 @@ def check_guild(g: discord.Guild):
     issues = [[sev, f"{label}: {detail}"] for sev, label, detail in guild_checks(g) if sev != "ok"]
     status = "bad" if any(i[0] == "bad" for i in issues) else "warn" if issues else "ok"
     return status, issues
+
+
+async def guild_details(bot, g: discord.Guild) -> dict:
+    """تفاصيل سيرفر واحد لصفحة المطورين (تنطلب عند الضغط على السيرفر فقط)"""
+    now, s = time.time(), db.settings(g.id)
+    prem, row = db.premium_info(g.id), await db.premium_get(g.id)
+    ov = await db.guild_overview(g.id, now - 7 * 86400)
+    owner = g.get_member(g.owner_id) or bot.get_user(g.owner_id)
+    ts = lambda dt: {"ts": dt.timestamp()} if dt else "—"  # noqa: E731
+    yn = lambda v: "مفعّل" if v else "معطّل"  # noqa: E731
+    ch = g.get_channel(s["log_channel_id"]) if s["log_channel_id"] else None
+    locale = getattr(getattr(g, "preferred_locale", None), "value", None) or str(getattr(g, "preferred_locale", "—"))
+    iron = {"off": "معطّلة", "dry": "تجريبية", "on": "فعّالة"}.get(s["iron_dome_mode"], "—")
+    iron += f" (أقل عمر {s['iron_dome_min_days']} يوم)" if s["iron_dome_mode"] != "off" else ""
+    sec = []
+    sec.append(["عن السيرفر", [
+        ["الأعضاء", f"{g.member_count or 0:,}"],
+        ["المالك", getattr(owner, "name", None) or "غير معروف"],
+        ["تاريخ إنشاء السيرفر", ts(getattr(g, "created_at", None))],
+        ["الرومات", f"{len(getattr(g, 'text_channels', []))} كتابية، {len(getattr(g, 'voice_channels', []))} صوتية"],
+        ["الرتب", str(len(g.roles))],
+        ["لغة السيرفر", LOCALES.get(locale, locale)],
+    ]])
+    sec.append(["البوت", [
+        ["تاريخ إضافة البوت", ts(getattr(g.me, "joined_at", None)) if g.me else "—"],
+        ["رتبة البوت", f"{g.me.top_role.position} من {len(g.roles)}" if g.me else "—"],
+    ]])
+    sec.append(["الاشتراك", [
+        ["الخطة", "👑 بريميوم" if prem["active"] else "مجاني"],
+        *([["ينتهي", {"ts": prem["expires"]}], ["المتبقي", f"{prem['days']} يوم"]] if prem["active"] else
+          ([["انتهى في", {"ts": prem["expires"]}]] if prem["expires"] else [])),
+        *([["أضافه", row["granted_name"] or "—"]] if row else []),
+        *([["ملاحظة", row["note"]]] if row and row["note"] else []),
+    ]])
+    sec.append(["الإعدادات الحالية", [
+        ["روم التنبيهات", f"#{ch.name}" if ch else "غير محدد"],
+        ["فحص الحسابات", yn(s["fake_check_enabled"])],
+        ["الحجر التلقائي للبوتات", yn(s["auto_quarantine"])],
+        ["مكافحة السبام", yn(s["spam_enabled"])],
+        ["القبة الحديدية", iron],
+        ["رتب إدارية محددة", str(len(s["admin_role_ids"]))],
+    ]])
+    sec.append(["النشاط (آخر 7 أيام)", [
+        ["دخول جدد", str(ov["joins"])], ["حسابات مشبوهة", str(ov["suspicious"])],
+        ["طرد", str(ov["kicks"])], ["حظر", str(ov["bans"])], ["إجراءات السبام", str(ov["spam"])],
+        ["آخر حدث", {"ts": ov["last_event"]} if ov["last_event"] else "لا يوجد"],
+    ]])
+    sec.append(["الدعم", [["تذاكر مفتوحة", str(ov["tickets_open"])], ["كل التذاكر", str(ov["tickets_total"])]]])
+    return {"sections": sec, "tech": [["معرّف السيرفر", str(g.id)], ["معرّف المالك", str(g.owner_id)]]}
 
 
 def health_snapshot(g: discord.Guild) -> list:

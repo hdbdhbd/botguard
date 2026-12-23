@@ -38,7 +38,7 @@ STATE_COOKIE = "__Host-bg_state" if SECURE_COOKIES else "bg_state"
 DEV_SESSION_MAX = 12 * 3600   # المطور يعيد تسجيل الدخول لو جلسته أقدم من 12 ساعة
 SESSION_TTL = 7 * 86400
 # View Channel + Send Messages + Embed Links + View Audit Log + Kick + Ban + Manage Roles
-BOT_PERMISSIONS = 268455046
+BOT_PERMISSIONS = 1099780091014  # + Manage Messages و Moderate Members (لمكافحة السبام)
 PAGE_SIZE = 30
 ALLOW_INVITES = os.getenv("DEV_ALLOW_INVITES") == "1"          # زر رابط دعوة مؤقت للمطورين (معطّل افتراضياً)
 ALERT_CHANNEL_ID = int(os.getenv("DEV_ALERT_CHANNEL_ID", "0") or 0)  # روم إشعارات التذاكر (اختياري)
@@ -68,6 +68,10 @@ FIELD_LABELS = {
     "raid_window_seconds": "نافذة كشف الهجوم (ث)", "raid_cooldown_seconds": "تهدئة الهجوم (ث)",
     "iron_dome_mode": "القبة الحديدية", "iron_dome_min_days": "القبة: أقل عمر للحساب (أيام)",
     "iron_dome_whitelist": "القبة: قائمة الاستثناء",
+    "score_age1": "نقاط: حساب أقل من يوم", "score_new": "نقاط: حساب جديد", "score_noavatar": "نقاط: بدون صورة",
+    "score_digits": "نقاط: اسم فيه أرقام", "spam_enabled": "مكافحة السبام", "spam_msgs": "السبام: عدد الرسائل",
+    "spam_seconds": "السبام: الثواني", "spam_mute_minutes": "السبام: مدة الميوت (دقيقة)",
+    "spam_warn_first": "السبام: تحذير أول مرة", "spam_delete": "السبام: حذف الرسائل",
 }
 
 EVENT_LABELS = {
@@ -82,6 +86,9 @@ EVENT_LABELS = {
     "irondome": "🛡️ القبة الحديدية (طرد)",
     "irondome_dry": "🧪 القبة الحديدية (تجريبي)",
     "irondome_fail": "⚠️ القبة الحديدية (فشل)",
+    "spam_warn": "⚠️ تحذير سبام",
+    "spam_mute": "🔇 ميوت سبام",
+    "spam_fail": "⚠️ سبام (فشل الميوت)",
     "dev_access": "🔑 إذن مطوّر",
 }
 LEVEL_LABELS = {"low": "سليم", "medium": "مشبوه", "high": "عالي الخطورة"}
@@ -641,10 +648,17 @@ def create_app(bot) -> web.Application:
             "raid_count": num("raid_count", 2, 50, 5),
             "raid_window_seconds": num("raid_window_seconds", 30, 3600, 180),
             "raid_cooldown_seconds": num("raid_cooldown_seconds", 60, 7200, 600),
+            "score_age1": num("score_age1", 0, 10, 3), "score_new": num("score_new", 0, 10, 2),
+            "score_noavatar": num("score_noavatar", 0, 10, 1), "score_digits": num("score_digits", 0, 10, 1),
+            "spam_enabled": "spam_enabled" in form, "spam_warn_first": "spam_warn_first" in form, "spam_delete": "spam_delete" in form,
+            "spam_msgs": num("spam_msgs", 2, 20, 4), "spam_seconds": num("spam_seconds", 1, 30, 2),
+            "spam_mute_minutes": num("spam_mute_minutes", 1, 1440, 10),
             "iron_dome_mode": form.get("iron_dome_mode") if form.get("iron_dome_mode") in ("off", "dry", "on") else "off",
             "iron_dome_min_days": num("iron_dome_min_days", 1, 90, 7),
             "iron_dome_whitelist": db.parse_ids(str(form.get("iron_dome_whitelist", "")))[:200],
         }
+        if patch["high_score"] <= patch["suspicion_threshold"]:  # حد الخطورة العالية لازم يكون أعلى من حد التنبيه
+            patch["high_score"] = patch["suspicion_threshold"] + 1
         if grant:  # المطور ما يغيّر من يملك الصلاحية في السيرفر
             for k in LOCKED_FIELDS:
                 patch.pop(k, None)
@@ -833,6 +847,8 @@ def create_app(bot) -> web.Application:
             msgs=await db.msgs_list(t["id"]), changes=await db.changes_list(t["guild_id"], 20, t["id"]),
             categories=CATEGORIES, statuses=TICKET_STATUS, grant_options=GRANT_LABELS,
             is_owner=guild is not None and uid == guild.owner_id,
+            can_decide=((guild is not None and uid == guild.owner_id) or uid == t["opener_id"])
+            and ((guild is not None and uid == guild.owner_id) or uid != t["assignee_id"]),
             is_assignee=role == "dev" and t["assignee_id"] == uid,
             live=devstats.check_guild(guild)[0] if guild else "gone",
         )
@@ -909,6 +925,8 @@ def create_app(bot) -> web.Application:
         guild = bot.get_guild(t["guild_id"])
         is_owner = guild is not None and uid == guild.owner_id
         is_assignee = role == "dev" and t["assignee_id"] == uid
+        # القرار لصاحب التذكرة (وهو من إدارة السيرفر) أو لمالك السيرفر. والمطور ما يوافق على طلب نفسه
+        can_decide = (is_owner or uid == t["opener_id"]) and (is_owner or uid != t["assignee_id"])
         closed = t["status"] == "closed"
         link = f"{BASE_URL}/support/{tid}"
         grant_live = t["grant_status"] in ("active", "requested")
@@ -927,21 +945,21 @@ def create_app(bot) -> web.Application:
                 and t["grant_status"] in ("none", "revoked", "expired"):
             await db.ticket_update(tid, grant_status="requested")
             await sysmsg(tid, f"🔑 طلب المطوّر {name} إذن تعديل إعدادات البوت في هذا السيرفر. القرار لمالك السيرفر فقط.")
-            if guild:
-                spawn(dm(guild.owner_id, f"🔑 مطوّر يطلب إذن تعديل إعدادات البوت في {guild.name} (تذكرة #{tid}): {link}"))
-        elif act == "approve_grant" and is_owner and t["grant_status"] == "requested" and not closed:
+            for target in {t["opener_id"]} | ({guild.owner_id} if guild else set()):
+                spawn(dm(target, f"🔑 مطوّر يطلب إذن تعديل إعدادات البوت في {t['guild_name']} (تذكرة #{tid}): {link}"))
+        elif act == "approve_grant" and can_decide and t["grant_status"] == "requested" and not closed:
             dur = str(form.get("duration", "1h"))
             dur = dur if dur in GRANT_OPTIONS else "1h"
             await db.ticket_update(tid, grant_status="active", grant_by=uid,
                                    grant_expires=(now + GRANT_OPTIONS[dur]) if GRANT_OPTIONS[dur] else 0)
-            await sysmsg(tid, f"✅ وافق {name} (مالك السيرفر) للمطوّر {t['assignee_name']} على تعديل الإعدادات. المدة: {GRANT_LABELS[dur]}.")
+            await sysmsg(tid, f"✅ وافق {name} ({'مالك السيرفر' if is_owner else 'صاحب التذكرة'}) للمطوّر {t['assignee_name']} على تعديل الإعدادات. المدة: {GRANT_LABELS[dur]}.")
             await db.add_event(t["guild_id"], "dev_access", target_id=t["assignee_id"], target_name=t["assignee_name"],
                                actor_id=uid, actor_name=name, details=f"إذن تعديل إعدادات ({GRANT_LABELS[dur]}) - تذكرة #{tid}")
             spawn(dm(t["assignee_id"], f"✅ وافق مالك السيرفر على إذن التعديل (تذكرة #{tid}): {link}"))
-        elif act == "deny_grant" and is_owner and t["grant_status"] == "requested":
+        elif act == "deny_grant" and can_decide and t["grant_status"] == "requested":
             await db.ticket_update(tid, grant_status="none")
             await sysmsg(tid, f"⛔ رفض {name} طلب إذن التعديل.")
-        elif act == "revoke_grant" and (is_owner or is_assignee) and t["grant_status"] == "active":
+        elif act == "revoke_grant" and (can_decide or is_assignee) and t["grant_status"] == "active":
             await db.ticket_update(tid, grant_status="revoked", grant_expires=0)
             await sysmsg(tid, f"🔒 سُحب إذن التعديل بواسطة {name}.")
             await db.add_event(t["guild_id"], "dev_access", target_id=t["assignee_id"], target_name=t["assignee_name"],
@@ -1074,6 +1092,13 @@ def create_app(bot) -> web.Application:
                            "channel": bool(backup.CHANNEL_ID), "tickets_in_backup": db.crypto_enabled()}
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
+    async def dev_api_guild(request):
+        await require_dev(request)
+        g = bot.get_guild(gid_of(request))
+        if g is None:
+            return web.json_response({"error": "السيرفر غير موجود"}, status=404)
+        return web.json_response(await devstats.guild_details(bot, g), headers={"Cache-Control": "no-store"})
+
     async def dev_api_tickets(request):
         sess, uid = await require_dev(request)
         closed = request.query.get("scope") == "closed"
@@ -1167,6 +1192,7 @@ def create_app(bot) -> web.Application:
     app.router.add_get("/dev/status", dev_status_page)
     app.router.add_get("/dev/api", dev_api)
     app.router.add_get("/dev/api/tickets", dev_api_tickets)
+    app.router.add_get("/dev/api/guild/{gid}", dev_api_guild)
     app.router.add_post("/dev/team", dev_team)
     app.router.add_post("/dev/invite/{gid}", dev_invite)
     app.router.add_post("/dev/ticket-key", dev_genkey)

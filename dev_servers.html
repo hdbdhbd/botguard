@@ -13,9 +13,16 @@
 <script nonce="{{ nonce }}">
 (function () {
   var $ = function (s) { return document.querySelector(s); };
-  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; if (k != null) e.append(k); } return e; }
+  function h(t, c) { var e = document.createElement(t); if (c) e.className = c; for (var i = 2; i < arguments.length; i++) { var k = arguments[i]; (Array.isArray(k) ? k : [k]).forEach(function (x) { if (x != null) e.append(x); }); } return e; }
   function fill(box, items) { box.replaceChildren.apply(box, items); }
-  var CSRF = "{{ csrf }}", D = null, gf = 'all', opened = {};
+  var CSRF = "{{ csrf }}", D = null, gf = 'all', opened = {}, det = {}, loading = {};
+  function ago(ts) { var s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? 'الحين' : s < 5400 ? 'قبل ' + Math.round(s / 60) + ' دقيقة' : s < 129600 ? 'قبل ' + Math.round(s / 3600) + ' ساعة' : 'قبل ' + Math.round(s / 86400) + ' يوم'; }
+  function val(v) { return (v && typeof v === 'object') ? new Date(v.ts * 1000).toLocaleDateString('ar', {dateStyle: 'medium'}) + ' (' + (v.ts * 1000 > Date.now() ? 'بعد ' + Math.round((v.ts - Date.now() / 1000) / 86400) + ' يوم' : ago(v.ts)) + ')' : v; }
+  async function loadDetails(id) {
+    if (loading[id]) return; loading[id] = true;
+    try { var r = await fetch('/dev/api/guild/' + id, {cache: 'no-store'}); if (r.ok) { det[id] = await r.json(); render(); } } catch (e) {}
+    loading[id] = false;
+  }
   var ST = {ok: ['●', 'سليم'], warn: ['▲', 'تنبيه'], bad: ['■', 'مشكلة']};
   async function load() {
     try { var r = await fetch('/dev/api', {cache: 'no-store'}); var j = await r.json(); if (!r.ok) throw new Error(j.error || 'خطأ'); D = j; $('#loaderr').hidden = true; render(); }
@@ -36,9 +43,15 @@
       head.onclick = function () { opened[g.id] = !opened[g.id]; render(); };
       var card = h('div', 'dv-card', head);
       if (opened[g.id]) {
-        var out = h('div', 'muted small mono'), box = h('div', 'dv-more',
-          h('ul', 'hl', g.checks.map(function (c) { return h('li', 'hl-' + c[0], (c[0] === 'bad' ? '■ ' : c[0] === 'warn' ? '▲ ' : '● ') + c[1] + ': ' + c[2]); })),
-          h('div', 'muted small mono', g.id));
+        var d = det[g.id], out = h('div', 'muted small'), box = h('div', 'dv-more');
+        if (!d) { box.append(h('div', 'muted small', 'جاري تحميل التفاصيل...')); loadDetails(g.id); }
+        else {
+          (d.sections || []).forEach(function (sec) {
+            box.append(h('div', 'sec-title', sec[0]), h('dl', 'kv', sec[1].map(function (r) { return h('div', '', h('dt', '', r[0]), h('dd', '', val(r[1]))); })));
+          });
+        }
+        box.append(h('div', 'sec-title', 'فحوصات البوت'), h('ul', 'hl', (g.checks || []).map(function (c) { return h('li', 'hl-' + c[0], (c[0] === 'bad' ? '■ ' : c[0] === 'warn' ? '▲ ' : '● ') + c[1] + ': ' + c[2]); })));
+        if (d) box.append(h('details', 'tech', h('summary', '', 'معلومات تقنية'), h('dl', 'kv', (d.tech || []).map(function (r) { return h('div', '', h('dt', '', r[0]), h('dd', 'mono', r[1])); }))));
         if (D.invites) {
           var bt = h('button', 'btn btn-ghost btn-sm', 'رابط دعوة مؤقت (10 دقايق)');
           bt.onclick = async function () { var fd = new FormData(); fd.append('csrf', CSRF);
