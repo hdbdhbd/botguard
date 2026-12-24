@@ -163,6 +163,28 @@
   </section>
 
   <section class="card">
+    <h3>👁️ مراقبة الرتب الإدارية <span class="pill pill-gold">👑 بريميوم</span></h3>
+    {% set rw_off = locked or not prem.active %}
+    {% if not prem.active %}<div class="prem-lock"><span>🔒 مراقبة الرتب ميزة بريميوم. إعداداتك محفوظة وترجع تشتغل أول ما يتفعّل الاشتراك.</span>{% if support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}</div>{% endif %}
+    <p class="muted small">اختر الرتب الإدارية، وينبّهك البوت في روم التنبيهات لما أحد ياخذ رتبة منها أو تنسحب منه، ومن اللي سوّى ذلك، ولما إداري يخرج من السيرفر أو ينطرد أو ينحظر. يحتاج البوت صلاحية "عرض سجل التدقيق".</p>
+    <label class="switch"><input type="checkbox" name="rolewatch_enabled" {{ 'checked' if s.rolewatch_enabled else '' }} {{ 'disabled' if rw_off else '' }}><span>تفعيل مراقبة الرتب</span></label>
+    <div class="field">
+      <span>الرتب المراقبة</span>
+      <div class="checklist">
+        {% for r in roles %}
+          <label class="check">
+            <input type="checkbox" name="rolewatch_role_ids" value="{{ r.id }}" {{ 'checked' if r.id in sel_watch else '' }} {{ 'disabled' if rw_off else '' }}>
+            <span class="role-dot" {% if r.color %}style="background: {{ r.color }}"{% endif %}></span>{{ r.name }}
+          </label>
+        {% else %}
+          <span class="muted">لا توجد رتب.</span>
+        {% endfor %}
+      </div>
+    </div>
+    <label class="switch"><input type="checkbox" name="rolewatch_ping" {{ 'checked' if s.rolewatch_ping else '' }} {{ 'disabled' if rw_off else '' }}><span>منشن مالك السيرفر لما تنضاف رتبة إدارية أو يخرج إداري</span></label>
+  </section>
+
+  <section class="card">
     <h3>🚨 كشف الهجمات الجماعية</h3>
     <div class="grid grid-3">
       <label class="field"><span>عدد الحسابات المشبوهة</span><input type="number" name="raid_count" min="2" max="50" value="{{ s.raid_count }}"></label>

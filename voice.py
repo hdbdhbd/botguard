@@ -28,6 +28,7 @@ from discord import app_commands
 import assistant
 import db
 import premium
+import speech
 
 try:  # مكتبة استقبال الصوت (تدعم تشفير DAVE) — اختيارية
     from discord_voice_reception import VoiceRecvClient
@@ -39,8 +40,9 @@ except Exception as e:  # noqa: BLE001
 # ══════════ الإعدادات (من .env) ══════════
 GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
 STT_MODEL = os.getenv("VOICE_STT_MODEL", "whisper-large-v3-turbo").strip()
-STT_LANG = os.getenv("VOICE_STT_LANG", "ar").strip()
-TTS_VOICE = os.getenv("VOICE_TTS_VOICE", "ar-SA-HamedNeural").strip()
+STT_LANG = os.getenv("VOICE_STT_LANG", "ar").strip()          # ar أو en أو auto (تعرّف تلقائي على اللغة)
+STT_PROMPT = os.getenv("VOICE_STT_PROMPT", "Discord, BotGuard, ban, kick, timeout, premium, ticket").strip()
+TTS_VOICE = speech.AR_VOICE                                  # الصوت العربي (وصوت إنجليزي تلقائي للكلمات الإنجليزية)
 SILENCE_SECONDS = float(os.getenv("VOICE_SILENCE_SECONDS", "1.0") or 1.0)   # صمت بعده نعتبر الجملة انتهت
 MIN_RMS = float(os.getenv("VOICE_MIN_RMS", "250") or 250)                   # أقل مستوى صوت نقبله
 IDLE_LEAVE_SECONDS = 90                                                    # يطلع لو الروم فاضي
@@ -80,8 +82,7 @@ _CLEAN = re.compile(r"https?://\S+|[*_`#>|~\[\]()]")
 
 
 def clean_for_tts(text: str) -> str:
-    text = _CLEAN.sub(" ", text or "")
-    return re.sub(r"\s+", " ", text).strip()[:700]
+    return speech.clean(text)
 
 
 async def transcribe(wav: bytes) -> str:
@@ -90,7 +91,9 @@ async def transcribe(wav: bytes) -> str:
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {GROQ_KEY}"},
             files={"file": ("speech.wav", wav, "audio/wav")},
-            data={"model": STT_MODEL, "language": STT_LANG, "response_format": "json", "temperature": "0"},
+            data={"model": STT_MODEL, "response_format": "json", "temperature": "0",
+                  **({"language": STT_LANG} if STT_LANG and STT_LANG != "auto" else {}),
+                  **({"prompt": STT_PROMPT} if STT_PROMPT else {})},
         )
     if r.status_code != 200:
         raise RuntimeError(f"STT {r.status_code}: {r.text[:150]}")
@@ -189,22 +192,42 @@ class Session:
         await self.say(answer)
 
     async def say(self, text: str) -> None:
-        text = clean_for_tts(text)
-        if not text or not self.vc.is_connected():
+        """ينطق الرد: المقاطع العربية بصوت عربي والإنجليزية بصوت إنجليزي. التوليد بالتوازي والتشغيل بالترتيب"""
+        parts = speech.plan(text)
+        if not parts or not self.vc.is_connected():
             return
         import edge_tts  # مكتبة اختيارية
 
-        path = os.path.join(tempfile.gettempdir(), f"xbot_tts_{self.guild.id}_{int(time.time() * 1000)}.mp3")
-        try:
-            await edge_tts.Communicate(text, TTS_VOICE).save(path)
-            done, loop = asyncio.Event(), asyncio.get_running_loop()
-            self.vc.play(discord.FFmpegPCMAudio(path), after=lambda _e: loop.call_soon_threadsafe(done.set))
-            await asyncio.wait_for(done.wait(), timeout=120)
-        finally:
+        stamp = int(time.time() * 1000)
+
+        async def synth(i: int, part: dict) -> str:
+            path = os.path.join(tempfile.gettempdir(), f"xbot_tts_{self.guild.id}_{stamp}_{i}.mp3")
             try:
-                os.remove(path)
-            except OSError:
-                pass
+                await edge_tts.Communicate(part["text"], part["voice"], rate=speech.RATE).save(path)
+            except Exception:  # noqa: BLE001  صوت غير متاح: نرجع للصوت العربي بدل ما نسكت
+                if part["voice"] == TTS_VOICE:
+                    raise
+                await edge_tts.Communicate(part["text"], TTS_VOICE, rate=speech.RATE).save(path)
+            return path
+
+        jobs = [asyncio.create_task(synth(i, p)) for i, p in enumerate(parts)]
+        paths = []
+        try:
+            for job in jobs:
+                path = await job
+                paths.append(path)
+                done, loop = asyncio.Event(), asyncio.get_running_loop()
+                self.vc.play(discord.FFmpegPCMAudio(path), after=lambda _e: loop.call_soon_threadsafe(done.set))
+                await asyncio.wait_for(done.wait(), timeout=120)
+        finally:
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+            for i in range(len(parts)):
+                try:
+                    os.remove(os.path.join(tempfile.gettempdir(), f"xbot_tts_{self.guild.id}_{stamp}_{i}.mp3"))
+                except OSError:
+                    pass
 
     async def greet(self):
         self.busy = True

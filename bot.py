@@ -18,6 +18,7 @@ import assistant
 import db
 import antispam
 import irondome
+import rolewatch
 import voice
 
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
@@ -641,6 +642,8 @@ async def _antispam_listener(message: discord.Message):
 
 
 bot.add_listener(_antispam_listener, "on_message")
+bot.add_listener(rolewatch.on_member_update, "on_member_update")   # مراقبة الرتب الإدارية (بريميوم)
+bot.add_listener(rolewatch.on_member_remove, "on_member_remove")
 
 
 @bot.event

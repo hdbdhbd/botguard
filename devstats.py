@@ -152,6 +152,7 @@ async def guild_details(bot, g: discord.Guild) -> dict:
         ["فحص الحسابات", yn(s["fake_check_enabled"])],
         ["الحجر التلقائي للبوتات", yn(s["auto_quarantine"])],
         ["مكافحة السبام", yn(s["spam_enabled"])],
+        ["مراقبة الرتب الإدارية", (yn(s["rolewatch_enabled"]) + f" ({len(s['rolewatch_role_ids'])} رتبة)") if s["rolewatch_enabled"] else "معطّلة"],
         ["القبة الحديدية", iron],
         ["رتب إدارية محددة", str(len(s["admin_role_ids"]))],
     ]])
