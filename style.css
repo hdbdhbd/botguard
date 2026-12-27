@@ -372,8 +372,15 @@ details.tech { margin-top: .8rem; } details.tech summary { cursor: pointer; colo
 
 /* قائمة ☰ وأقسام الإعدادات */
 .has-burger .topnav, .has-burger .guild-header .tabs { display: none; }
-.has-burger.menu-open .topnav { display: flex; flex-direction: column; align-items: stretch; order: 3; flex: 1 0 100%; margin: 0; }
-.has-burger.menu-open .guild-header .tabs { display: flex; flex-direction: column; }
+.drawer { display: none; position: fixed; top: 0; bottom: 0; inset-inline-end: 0; z-index: 60; width: max(50vw, 15rem); overflow-y: auto; flex-direction: column; gap: .3rem; padding: 1rem .75rem; background: var(--card); border-inline-start: 1px solid var(--border); box-shadow: 0 0 40px rgba(0, 0, 0, .5); }
+.drawer > * { flex-shrink: 0; }
+.drawer button { font: inherit; text-align: start; color: var(--text); background: none; border: 0; padding: .7rem .9rem; border-radius: var(--radius-sm); cursor: pointer; }
+.drawer button:hover { background: var(--card-2); }
+.drawer .sub { margin-inline-start: 1rem; border-inline-start: 2px solid var(--border); }
+.drawer .sub a { font-size: .92rem; color: var(--muted); }
+.menu-open .drawer { display: flex; }
+.drawer a { display: block; padding: .7rem .9rem; border-radius: var(--radius-sm); color: var(--text); text-decoration: none; }
+.drawer a:hover, .drawer a.active { background: var(--card-2); }
 .burger { font-size: 1.25rem; }
 .sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .4rem; margin-bottom: 1rem; }
 .sections button { font: inherit; color: var(--muted); background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: .55rem; cursor: pointer; }
@@ -381,8 +388,9 @@ details.tech { margin-top: .8rem; } details.tech summary { cursor: pointer; colo
 section.card[hidden] { display: none; }
 
 /* ───── ترتيب النظرة العامة: شريط جانبي، أرقام، خط زمني، لوحتين ───── */
+@media (min-width: 761px) {
 .dash .container { padding-inline-start: 4.6rem; }
-.dash .guild-header .tabs, .dash.menu-open .guild-header .tabs { display: flex; flex-direction: column; position: fixed; inset-inline-start: .5rem; top: 50%; transform: translateY(-50%); z-index: 20; width: 3.2rem; max-height: 80vh; overflow-y: auto; gap: .5rem; padding: .4rem; margin: 0; }
+.dash .guild-header .tabs, .dash.has-burger .guild-header .tabs { display: flex; flex-direction: column; position: fixed; inset-inline-start: .5rem; top: 50%; transform: translateY(-50%); z-index: 20; width: 3.2rem; max-height: 80vh; overflow-y: auto; gap: .5rem; padding: .4rem; margin: 0; }
 .dash .guild-header .tabs a { font-size: 0; padding: .65rem 0; justify-content: center; text-align: center; }
 .dash .guild-header .tabs a::first-letter { font-size: 1.2rem; }
 .dash .stats-small { grid-template-columns: repeat(4, 1fr); gap: .5rem; }
@@ -390,6 +398,7 @@ section.card[hidden] { display: none; }
 .dash .stats-small .stat-value { font-size: 1.5rem; }
 .dash .stats-small .stat-label { font-size: .72rem; }
 .dash .stats-small .stat-icon { width: 30px; height: 30px; font-size: 1rem; }
+}
 .timeline { display: flex; overflow-x: auto; padding: .5rem 0; }
 .timeline div { flex: 1 0 8rem; display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; }
 .timeline b { font-size: .8rem; font-weight: 500; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: .4rem .6rem; min-height: 3.4rem; margin: 0 .3rem; }
@@ -398,3 +407,13 @@ section.card[hidden] { display: none; }
 .panels { grid-template-columns: 3fr 2fr; }
 .panels .card { margin: 0; min-width: 0; }
 @media (max-width: 760px) { .panels { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .dash .container { display: flex; flex-direction: column; }
+  .dash .container > * { order: 5; flex-shrink: 0; }
+  .dash .container > .guild-header, .dash .container > .alert, .dash .container > p { order: 0; }
+  .dash .container > .prem-banner { order: 1; }
+  .dash .container > .toolbar { order: 2; }
+  .dash .container > .stats-small { order: 3; }
+  .dash .container > .card:has(#timeline) { display: none; }
+}
+
