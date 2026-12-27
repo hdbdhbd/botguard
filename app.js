@@ -38,6 +38,7 @@ document.addEventListener('change', function (e) {
   if (lang !== 'en') return;
 
   var words = {
+    'الخط الزمني': 'Timeline', 'ما فيه أحداث بعد.': 'No events yet.',
     "فتح الإعدادات": "Open settings",
     "محتاج مساعدة في حل هذي المشاكل؟": "Need help with these problems?",
     "اطلب مساعدة المطورين": "Ask the developers for help",
@@ -303,4 +304,24 @@ document.addEventListener('change', function (e) {
   var saved = 0;
   try { saved = +sessionStorage.getItem('section') || 0; } catch (e) {}
   show(cards[saved] ? saved : 0);
+})();
+
+// ── الشريط الجانبي والخط الزمني في النظرة العامة ──
+(function () {
+  var line = document.getElementById('timeline');
+  if (!line) return;
+  document.body.classList.add('dash');
+  document.querySelectorAll('.guild-header .tabs a').forEach(function (a) { a.title = a.textContent.trim(); });
+  var rows = Array.prototype.slice.call(document.querySelectorAll('.table-wrap tbody tr'), 0, 5);
+  if (!rows.length) return;
+  line.textContent = '';
+  rows.reverse().forEach(function (row) {
+    var item = document.createElement('div');
+    var name = document.createElement('b');
+    name.textContent = row.cells[0].textContent.trim();
+    var time = document.createElement('small');
+    time.textContent = row.cells[row.cells.length - 1].textContent.trim();
+    item.append(name, document.createElement('i'), time);
+    line.appendChild(item);
+  });
 })();
