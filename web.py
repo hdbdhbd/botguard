@@ -26,7 +26,7 @@ import restore
 BASE = Path(__file__).parent
 # ملفات تُخدم من جذر المشروع لو انرفعت هناك بالغلط (بالاسم فقط، وما يتخدم أي ملف ثاني من الجذر)
 FLAT_STATIC = {"style.css", "app.js", "chart.umd.js"}
-SITE_NAME = os.getenv("BOT_NAME", "-BOT -X")
+SITE_NAME = os.getenv("BOT_NAME", "BOT -X-")
 CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
 CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
