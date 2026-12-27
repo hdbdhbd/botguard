@@ -38,6 +38,7 @@ document.addEventListener('change', function (e) {
   if (lang !== 'en') return;
 
   var words = {
+    'رتب يمنشنها البوت مع التنبيهات': 'Roles the bot mentions with alerts',
     'الخط الزمني': 'Timeline', 'ما فيه أحداث بعد.': 'No events yet.',
     "فتح الإعدادات": "Open settings",
     "محتاج مساعدة في حل هذي المشاكل؟": "Need help with these problems?",
