@@ -369,3 +369,13 @@ details.card summary { cursor: pointer; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; font-weight: 600; text-align: end; overflow-wrap: anywhere; }
 .sec-title { font-weight: 800; margin: .9rem 0 .2rem; font-size: .95rem; }
 details.tech { margin-top: .8rem; } details.tech summary { cursor: pointer; color: var(--muted); font-size: .88rem; }
+
+/* قائمة ☰ وأقسام الإعدادات */
+.has-burger .topnav, .has-burger .guild-header .tabs { display: none; }
+.has-burger.menu-open .topnav { display: flex; flex-direction: column; align-items: stretch; order: 3; flex: 1 0 100%; margin: 0; }
+.has-burger.menu-open .guild-header .tabs { display: flex; flex-direction: column; }
+.burger { font-size: 1.25rem; }
+.sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .4rem; margin-bottom: 1rem; }
+.sections button { font: inherit; color: var(--muted); background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: .55rem; cursor: pointer; }
+.sections button.on { color: #fff; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+section.card[hidden] { display: none; }
