@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}الاسترجاع{% endblock %}
+{% block content %}
+{% include "_guild_header.html" %}
+{% macro t(ar, en) %}{{ en if lang == 'en' else ar }}{% endmacro %}
+<div dir="{{ 'ltr' if lang == 'en' else 'rtl' }}">
+<p><a class="btn btn-ghost" href="?lang={{ 'ar' if lang == 'en' else 'en' }}{% if picked %}&snap={{ picked.id }}{% endif %}">{{ 'العربية' if lang == 'en' else 'English' }}</a></p>
+{% if err == 'confirm' %}<div class="card">{{ t('اكتب اسم السيرفر مثل ما هو عشان يبدأ الاسترجاع.', 'Type the server name exactly to start the restore.') }}</div>{% endif %}
+{% if err == 'perms' %}<div class="card">{{ t('البوت يحتاج صلاحية Manage Channels و Manage Roles.', 'The bot needs Manage Channels and Manage Roles.') }}</div>{% endif %}
+{% if job %}<div class="card">
+  <h3>{{ t('جاري الاسترجاع', 'Restoring') if job.running else t('انتهى الاسترجاع', 'Restore finished') }}: {{ job.done }} / {{ job.total }}</h3>
+  <progress max="{{ job.total or 1 }}" value="{{ job.done }}" style="width:100%"></progress>
+  {% for e in job.errors %}<p>⚠️ {{ e }}</p>{% endfor %}
+</div>{% endif %}
+{% if picked %}<div class="card">
+  <h3>{{ t('وش بيرجع', 'What will be restored') }}</h3>
+  {% set roles, channels = preview %}
+  <p>{{ t('الرتب', 'Roles') }} ({{ roles|length }}): {{ roles|map(attribute='name')|join('، ') or t('ولا شي', 'Nothing') }}</p>
+  <p>{{ t('الأقسام والرومات', 'Categories and channels') }} ({{ channels|length }}): {{ channels|map(attribute='name')|join('، ') or t('ولا شي', 'Nothing') }}</p>
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="snap" value="{{ picked.id }}">
+    <p>{{ t('للتأكيد اكتب', 'To confirm, type') }}: <b>{{ guild.name }}</b></p>
+    <input type="text" name="confirm" autocomplete="off" required>
+    <button class="btn" name="action" value="restore">{{ t('استرجع الآن', 'Restore now') }}</button></form>
+</div>{% endif %}
+<div class="card">
+  <h3>{{ t('اللقطات', 'Snapshots') }}</h3>
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" name="action" value="snapshot">{{ t('خذ لقطة الآن', 'Take snapshot now') }}</button></form>
+  {% for s in snaps %}<p><time data-ts="{{ s.ts }}"></time> ({{ t('يدوية', 'manual') if s.kind == 'manual' else t('تلقائية', 'auto') }}): {{ s.n_channels }} {{ t('روم', 'channels') }}, {{ s.n_roles }} {{ t('رتبة', 'roles') }}
+    <a class="btn btn-ghost" href="?snap={{ s.id }}">{{ t('استرجاع', 'Restore') }}</a></p>
+  {% else %}<p>{{ t('ما فيه لقطات للحين. خذ أول لقطة.', 'No snapshots yet. Take the first one.') }}</p>{% endfor %}
+</div>
+</div>
+{% endblock %}
+{% block scripts %}{% if job and job.running %}<script nonce="{{ nonce }}">setTimeout(function(){location.replace(location.pathname)},3000)</script>{% endif %}{% endblock %}

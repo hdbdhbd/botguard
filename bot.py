@@ -595,6 +595,11 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل النسخ الاحتياطي: {e}")
     try:
+        import restore  # لقطات السيرفر والاسترجاع
+        await restore.setup(bot)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ تعذر تشغيل الاسترجاع: {e}")
+    try:
         if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
             guild = discord.Object(id=DEV_GUILD_ID)
             bot.tree.copy_global_to(guild=guild)

@@ -21,6 +21,7 @@ import db
 import backup
 import devstats
 import premium
+import restore
 
 BASE = Path(__file__).parent
 # ملفات تُخدم من جذر المشروع لو انرفعت هناك بالغلط (بالاسم فقط، وما يتخدم أي ملف ثاني من الجذر)
@@ -38,7 +39,7 @@ STATE_COOKIE = "__Host-bg_state" if SECURE_COOKIES else "bg_state"
 DEV_SESSION_MAX = 12 * 3600   # المطور يعيد تسجيل الدخول لو جلسته أقدم من 12 ساعة
 SESSION_TTL = 7 * 86400
 # View Channel + Send Messages + Embed Links + View Audit Log + Kick + Ban + Manage Roles
-BOT_PERMISSIONS = 1099780091014  # + Manage Messages و Moderate Members (لمكافحة السبام)
+BOT_PERMISSIONS = 1099780091014 | 16  # + Manage Channels للاسترجاع + Manage Messages و Moderate Members (لمكافحة السبام)
 PAGE_SIZE = 30
 ALLOW_INVITES = os.getenv("DEV_ALLOW_INVITES") == "1"          # زر رابط دعوة مؤقت للمطورين (معطّل افتراضياً)
 ALERT_CHANNEL_ID = int(os.getenv("DEV_ALERT_CHANNEL_ID", "0") or 0)  # روم إشعارات التذاكر (اختياري)
@@ -1210,5 +1211,6 @@ def create_app(bot) -> web.Application:
     app.router.add_post("/dev/invite/{gid}", dev_invite)
     app.router.add_post("/dev/ticket-key", dev_genkey)
     app.router.add_post("/dev/backup", dev_backup)
+    restore.add_routes(app, require_guild, check_csrf, render)
     app.router.add_get("/static/{name}", static_file)
     return app
