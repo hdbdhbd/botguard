@@ -459,15 +459,26 @@ def build_raid_view(gid: int) -> discord.ui.View:
     return view
 
 
+def mentions(guild, s: dict, owner: bool = True):
+    """نص المنشن: المالك (إذا مطلوب) + الرتب اللي اختارها من الإعدادات."""
+    roles = [i for i in s["ping_role_ids"] if guild.get_role(i)]
+    users = [guild.owner_id] if owner else []
+    text = " ".join([f"<@{u}>" for u in users] + [f"<@&{r}>" for r in roles])
+    allowed = discord.AllowedMentions(users=[discord.Object(id=u) for u in users],
+                                      roles=[discord.Object(id=r) for r in roles])
+    return text, allowed
+
+
 async def start_raid(channel: discord.TextChannel, guild: discord.Guild, ids: list, s: dict):
     rid = await db.raid_create(guild.id, ids, channel.id)
     group = {"ids": ids}
     notify_id = guild.owner_id
+    who, allowed = mentions(guild, s)
     msg = await channel.send(
-        content=f"<@{notify_id}> 🚨 هجوم محتمل على السيرفر!",
+        content=f"{who} 🚨 هجوم محتمل على السيرفر!",
         embed=build_raid_embed(group),
         view=build_raid_view(rid),
-        allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=notify_id)]),
+        allowed_mentions=allowed,
     )
     await db.raid_set_message(rid, msg.id)
     active_raid[guild.id] = {"rid": rid, "until": time.time() + s["raid_cooldown_seconds"]}
@@ -546,12 +557,13 @@ async def check_suspicious_member(member: discord.Member):
         embed.add_field(name="📌 الحالة", value="⏳ بانتظار القرار", inline=False)
 
         notify_id = member.guild.owner_id
-        content = f"<@{notify_id}> ⚠️ عضو مشبوه!" if s["ping_for_suspicious"] else None
+        who, allowed = mentions(member.guild, s, owner=s["ping_for_suspicious"])
+        content = f"{who} ⚠️ عضو مشبوه!" if who else None
         await channel.send(
             content=content,
             embed=embed,
             view=build_view(member.id, human=True),
-            allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=notify_id)]),
+            allowed_mentions=allowed,
         )
     except discord.Forbidden:
         print(f"⚠️ [{member.guild.name}] ما عندي صلاحية الإرسال في روم اللوجات")
@@ -751,10 +763,11 @@ async def on_member_join(member: discord.Member):
     notify_id = guild.owner_id
     kwargs = {} if auto_kicked else {"view": build_view(member.id)}
     try:
+        who, allowed = mentions(member.guild, db.settings(member.guild.id))
         await channel.send(
-            content=f"<@{notify_id}> ⚠️ بوت جديد دخل السيرفر!",
+            content=f"{who} ⚠️ بوت جديد دخل السيرفر!",
             embed=embed,
-            allowed_mentions=discord.AllowedMentions(users=[discord.Object(id=notify_id)]),
+            allowed_mentions=allowed,
             **kwargs,
         )
     except discord.Forbidden:

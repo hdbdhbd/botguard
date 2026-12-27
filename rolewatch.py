@@ -86,8 +86,10 @@ async def _report(guild, member, kind: str, title: str, roles: str, actor, note:
     if note:
         e.set_footer(text=note)
     ping = f"<@{guild.owner_id}>" if s["rolewatch_ping"] and kind in ("role_added", "admin_left") else None
+    roles = [i for i in s["ping_role_ids"] if guild.get_role(i)] if kind in ("role_added", "admin_left") else []
+    ping = " ".join(filter(None, [ping, *(f"<@&{i}>" for i in roles)])) or None
     try:
-        await ch.send(content=ping, embed=e, allowed_mentions=discord.AllowedMentions(users=[discord.Object(guild.owner_id)]))
+        await ch.send(content=ping, embed=e, allowed_mentions=discord.AllowedMentions(users=[discord.Object(guild.owner_id)], roles=[discord.Object(i) for i in roles]))
     except discord.HTTPException:
         pass
 

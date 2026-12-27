@@ -26,7 +26,7 @@ import restore
 BASE = Path(__file__).parent
 # ملفات تُخدم من جذر المشروع لو انرفعت هناك بالغلط (بالاسم فقط، وما يتخدم أي ملف ثاني من الجذر)
 FLAT_STATIC = {"style.css", "app.js", "chart.umd.js"}
-SITE_NAME = os.getenv("BOT_NAME", "BotGuard")
+SITE_NAME = os.getenv("BOT_NAME", "-BOT -X")
 CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
 CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
 BASE_URL = os.getenv("BASE_URL", "http://localhost:8000").rstrip("/")
@@ -58,11 +58,11 @@ GRANT_OPTIONS = {"1h": 3600, "24h": 86400, "ticket": 0}
 GRANT_LABELS = {"1h": "ساعة وحدة", "24h": "24 ساعة", "ticket": "لين تنتهي التذكرة"}
 IRON_FIELDS = ("iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist", "iron_dome_captcha", "iron_dome_wait",
                "rolewatch_enabled", "rolewatch_role_ids", "rolewatch_ping")  # ميزات بريميوم  # ميزة بريميوم
-LOCKED_FIELDS = ("admin_role_ids", "admin_user_ids", "trusted_bot_ids",
+LOCKED_FIELDS = ("ping_role_ids", "admin_role_ids", "admin_user_ids", "trusted_bot_ids",
                 "iron_dome_mode", "iron_dome_min_days", "iron_dome_whitelist", "iron_dome_captcha", "iron_dome_wait",
                 "rolewatch_enabled", "rolewatch_role_ids", "rolewatch_ping")  # قرارات الطرد والمراقبة للمالك فقط  # من يملك الصلاحية: للمالك فقط، المطور ما يلمسها
 FIELD_LABELS = {
-    "log_channel_id": "روم التنبيهات", "admin_role_ids": "الرتب الإدارية", "admin_user_ids": "أشخاص مخوّلون",
+    "log_channel_id": "روم التنبيهات", "admin_role_ids": "الرتب الإدارية", "ping_role_ids": "رتب المنشن", "admin_user_ids": "أشخاص مخوّلون",
     "command_channel_ids": "رومات الأوامر", "trusted_bot_ids": "البوتات الموثوقة",
     "fake_check_enabled": "فحص الحسابات المشبوهة", "ping_for_suspicious": "منشن المالك للمشبوهين",
     "auto_quarantine": "الحجر التلقائي", "adder_action": "إجراء من أضاف بوت غير مخوّل",
@@ -596,6 +596,7 @@ def create_app(bot) -> web.Application:
                 for r in sorted(guild.roles, key=lambda r: -r.position) if not r.is_default() and not r.managed
             ],
             "sel_roles": {str(i) for i in s["admin_role_ids"]},
+            "sel_ping": {str(i) for i in s["ping_role_ids"]},
             "sel_watch": {str(i) for i in s["rolewatch_role_ids"]},
             "sel_cmd_channels": {str(i) for i in s["command_channel_ids"]},
             "log_channel": str(s["log_channel_id"] or ""),
@@ -646,6 +647,7 @@ def create_app(bot) -> web.Application:
         patch = {
             "log_channel_id": log_channel_id,
             "admin_role_ids": pick("admin_role_ids", role_ids),
+            "ping_role_ids": pick("ping_role_ids", role_ids),
             "command_channel_ids": pick("command_channel_ids", channel_ids),
             "admin_user_ids": db.parse_ids(str(form.get("admin_user_ids", "")))[:50],
             "trusted_bot_ids": db.parse_ids(str(form.get("trusted_bot_ids", "")))[:100],
@@ -711,7 +713,7 @@ def create_app(bot) -> web.Application:
         if key == "log_channel_id":
             ch = guild.get_channel(val) if val else None
             return f"#{ch.name}" if ch else "غير محدد"
-        if key in ("admin_role_ids", "rolewatch_role_ids"):
+        if key in ("admin_role_ids", "ping_role_ids", "rolewatch_role_ids"):
             return "، ".join((guild.get_role(i).name if guild.get_role(i) else str(i)) for i in val) or "—"
         if key == "command_channel_ids":
             return "، ".join(("#" + guild.get_channel(i).name if guild.get_channel(i) else str(i)) for i in val) or "كل الرومات"

@@ -417,3 +417,6 @@ section.card[hidden] { display: none; }
   .dash .container > .card:has(#timeline) { display: none; }
 }
 
+
+/* اسم اللوحة يطلع -BOT -X بالترتيب الصح */
+.brand span:last-child { unicode-bidi: isolate; direction: ltr; }
