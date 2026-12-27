@@ -265,11 +265,46 @@ document.addEventListener('change', function (e) {
     burger.textContent = '☰';
     burger.setAttribute('aria-label', 'Menu');
     burger.setAttribute('aria-expanded', 'false');
-    burger.onclick = function () {
-      var open = document.body.classList.toggle('menu-open');
+    var drawer = document.createElement('nav');
+    drawer.className = 'drawer';
+    document.querySelectorAll('.topnav a, .guild-header .tabs a').forEach(function (link) {
+      drawer.appendChild(link.cloneNode(true));
+    });
+    document.body.appendChild(drawer);
+    var en = document.documentElement.lang === 'en';
+    var settings = drawer.querySelector('a[href$="/settings"]');
+    if (settings) {
+      var names = en
+        ? ['Alerts', 'Who can decide', 'New bot review', 'Suspicious accounts', 'Points table', 'Anti-spam', 'Iron Dome', 'Admin role watch', 'Raid detection']
+        : ['التنبيهات', 'من يتخذ القرارات', 'فحص البوتات الجديدة', 'الحسابات المشبوهة', 'جدول النقاط', 'مكافحة السبام', 'القبة الحديدية', 'مراقبة الرتب', 'كشف الهجوم'];
+      var head = document.createElement('button');
+      head.type = 'button';
+      head.textContent = settings.textContent.trim() + ' ▾';
+      var sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.hidden = true;
+      names.forEach(function (name, i) {
+        var a = document.createElement('a');
+        a.href = settings.getAttribute('href') + '#s' + i;
+        a.textContent = name;
+        a.onclick = function () { set(false); };
+        sub.appendChild(a);
+      });
+      head.onclick = function () {
+        sub.hidden = !sub.hidden;
+        head.textContent = settings.textContent.trim() + (sub.hidden ? ' ▾' : ' ▴');
+      };
+      drawer.replaceChild(head, settings);
+      head.after(sub);
+    }
+    function set(open) {
+      document.body.classList.toggle('menu-open', open);
       burger.setAttribute('aria-expanded', String(open));
-      if (open) window.scrollTo(0, 0);
-    };
+    }
+    burger.onclick = function () { set(!document.body.classList.contains('menu-open')); };
+    document.addEventListener('click', function (e) {
+      if (!drawer.contains(e.target) && e.target !== burger) set(false);
+    });
     end.appendChild(burger);
     document.body.classList.add('has-burger');
   }
@@ -303,7 +338,13 @@ document.addEventListener('change', function (e) {
   }, true);
   var saved = 0;
   try { saved = +sessionStorage.getItem('section') || 0; } catch (e) {}
-  show(cards[saved] ? saved : 0);
+  function fromHash() {
+    var m = /^#s(\d+)$/.exec(location.hash);
+    if (m && cards[+m[1]]) { show(+m[1]); return true; }
+    return false;
+  }
+  window.addEventListener('hashchange', fromHash);
+  if (!fromHash()) show(cards[saved] ? saved : 0);
 })();
 
 // ── الشريط الجانبي والخط الزمني في النظرة العامة ──
@@ -325,3 +366,4 @@ document.addEventListener('change', function (e) {
     line.appendChild(item);
   });
 })();
+
