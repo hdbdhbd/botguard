@@ -23,6 +23,14 @@
     <button class="btn" name="action" value="restore">{{ t('استرجع الآن', 'Restore now') }}</button></form>
 </div>{% endif %}
 <div class="card">
+  <h3>{{ t('حد إعلان الخطر', 'Danger threshold') }}</h3>
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>{{ t('عدد الرومات المحذوفة', 'Deleted channels') }} <input type="number" name="channels" min="2" max="50" value="{{ limits.channels }}"></p>
+    <p>{{ t('عدد الرتب المحذوفة', 'Deleted roles') }} <input type="number" name="roles" min="2" max="50" value="{{ limits.roles }}"></p>
+    <p>{{ t('خلال (ثواني)', 'Within (seconds)') }} <input type="number" name="seconds" min="1" max="60" value="{{ limits.seconds }}"></p>
+    <button class="btn" name="action" value="limits">{{ t('حفظ الحد', 'Save threshold') }}</button></form>
+</div>
+<div class="card">
   <h3>{{ t('اللقطات', 'Snapshots') }}</h3>
   <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn" name="action" value="snapshot">{{ t('خذ لقطة الآن', 'Take snapshot now') }}</button></form>
   {% for s in snaps %}<p><time data-ts="{{ s.ts }}"></time> ({{ t('يدوية', 'manual') if s.kind == 'manual' else t('تلقائية', 'auto') }}): {{ s.n_channels }} {{ t('روم', 'channels') }}, {{ s.n_roles }} {{ t('رتبة', 'roles') }}

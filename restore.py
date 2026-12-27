@@ -10,8 +10,8 @@ from discord.ext import tasks
 
 import db
 
-EVERY_HOURS = 6
-KEEP = {"auto": 10, "manual": 5}
+EVERY_HOURS = 1
+KEEP = {"auto": 72, "manual": 5}
 JOBS = {}      # guild_id -> حالة آخر استرجاع
 _tasks = set()
 _bot = None
@@ -47,11 +47,18 @@ async def list_snaps(gid: int) -> list:
     return out
 
 
-async def take(guild, kind: str = "auto") -> bool:
+async def take(guild, kind: str = "auto", force: bool = False) -> bool:
+    import alert  # يستورد restore، فنستورده هنا
     data = capture(guild)
-    if kind == "auto":  # لو نص الرومات أو الرتب اختفت فجأة: غالباً اختراق، لا نزحم اللقطات السليمة
+    if kind == "auto" and not force:  # لو نص الرومات أو الرتب اختفت فجأة: غالباً اختراق، لا نزحم اللقطات السليمة
+        if guild.id in alert.STATE:  # فيه تنبيه ينتظر قرار المالك
+            await alert.raise_alert(guild)
+            return False
         last = await list_snaps(guild.id)
-        if last and (len(data["channels"]) < last[0]["n_channels"] / 2 or len(data["roles"]) < last[0]["n_roles"] / 2):
+        def lost(now, before):  # انحذف النص أو أكثر
+            return before > 0 and len(now) <= before / 2
+        if last and (lost(data["channels"], last[0]["n_channels"]) or lost(data["roles"], last[0]["n_roles"])):
+            await alert.raise_alert(guild)
             return False
     await db._db.execute("INSERT INTO snapshots (guild_id, ts, kind, data) VALUES (?,?,?,?)",
                          (guild.id, time.time(), kind, json.dumps(data)))
@@ -193,10 +200,11 @@ def add_routes(app, require_guild, check_csrf, render):
         snaps = await list_snaps(guild.id)
         picked = next((s for s in snaps if str(s["id"]) == request.query.get("snap")), None)
         preview = plan(guild, picked["data"])[1:] if picked else None
+        import alert
         lang = request.query.get("lang") or request.cookies.get("bg_lang")
         lang = "en" if lang == "en" else "ar"
         resp = render("restore.html", lang=lang, user=sess["user"], guild=guild, tab="restore", csrf=sess["csrf"],
-                      snaps=snaps, picked=picked, preview=preview, job=JOBS.get(guild.id),
+                      snaps=snaps, picked=picked, preview=preview, job=JOBS.get(guild.id), limits=alert.limits(guild.id),
                       err=request.query.get("err", ""))
         resp.set_cookie("bg_lang", lang, max_age=31536000, samesite="Lax")
         return resp
@@ -207,6 +215,10 @@ def add_routes(app, require_guild, check_csrf, render):
         check_csrf(sess, form)
         back = f"/dashboard/{guild.id}/restore"
         if JOBS.get(guild.id, {}).get("running"):
+            raise web.HTTPSeeOther(back)
+        if form.get("action") == "limits":
+            import alert
+            await alert.set_limits(guild.id, form.get("channels"), form.get("roles"), form.get("seconds"))
             raise web.HTTPSeeOther(back)
         if form.get("action") == "snapshot":
             await take(guild, "manual")
@@ -252,5 +264,7 @@ async def setup(bot):
     global _bot
     _bot = bot
     await init_db()
+    import alert
+    await alert.setup(bot)
     if not _loop.is_running():
         _loop.start()
