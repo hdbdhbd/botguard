@@ -252,3 +252,55 @@ document.addEventListener('change', function (e) {
     el.textContent = new Date(parseFloat(el.dataset.ts) * 1000).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' });
   });
 })();
+
+// ── قائمة ☰ وأقسام الإعدادات ──
+(function () {
+  var end = document.querySelector('.nav-end');
+  var menus = document.querySelectorAll('.topnav, .guild-header .tabs');
+  if (end && menus.length) {
+    var burger = document.createElement('button');
+    burger.type = 'button';
+    burger.className = 'btn btn-ghost btn-sm burger';
+    burger.textContent = '☰';
+    burger.setAttribute('aria-label', 'Menu');
+    burger.setAttribute('aria-expanded', 'false');
+    burger.onclick = function () {
+      var open = document.body.classList.toggle('menu-open');
+      burger.setAttribute('aria-expanded', String(open));
+      if (open) window.scrollTo(0, 0);
+    };
+    end.appendChild(burger);
+    document.body.classList.add('has-burger');
+  }
+
+  var form = document.querySelector('form.settings');
+  if (!form) return;
+  var cards = Array.prototype.slice.call(form.querySelectorAll('section.card'));
+  var log = document.querySelector('form.settings ~ section.card');
+  if (log) cards.push(log);
+  var bar = document.createElement('div');
+  bar.className = 'sections';
+  function show(i) {
+    cards.forEach(function (c, n) { c.hidden = n !== i; });
+    Array.prototype.forEach.call(bar.children, function (b, n) { b.classList.toggle('on', n === i); });
+    try { sessionStorage.setItem('section', i); } catch (e) {}
+  }
+  cards.forEach(function (card, i) {
+    var title = card.querySelector('h3').cloneNode(true);
+    title.querySelectorAll('.pill').forEach(function (p) { p.remove(); });
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = title.textContent.trim();
+    b.onclick = function () { show(i); };
+    bar.appendChild(b);
+  });
+  form.parentNode.insertBefore(bar, form);
+  // لو فيه خانة غلط داخل قسم مخفي نفتحه عشان تبان
+  form.addEventListener('invalid', function (e) {
+    var i = cards.indexOf(e.target.closest('section.card'));
+    if (i >= 0) show(i);
+  }, true);
+  var saved = 0;
+  try { saved = +sessionStorage.getItem('section') || 0; } catch (e) {}
+  show(cards[saved] ? saved : 0);
+})();
