@@ -379,3 +379,22 @@ details.tech { margin-top: .8rem; } details.tech summary { cursor: pointer; colo
 .sections button { font: inherit; color: var(--muted); background: var(--card); border: 1px solid var(--border-soft); border-radius: 10px; padding: .55rem; cursor: pointer; }
 .sections button.on { color: #fff; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 section.card[hidden] { display: none; }
+
+/* ───── ترتيب النظرة العامة: شريط جانبي، أرقام، خط زمني، لوحتين ───── */
+.dash .container { padding-inline-start: 4.6rem; }
+.dash .guild-header .tabs, .dash.menu-open .guild-header .tabs { display: flex; flex-direction: column; position: fixed; inset-inline-start: .5rem; top: 50%; transform: translateY(-50%); z-index: 20; width: 3.2rem; max-height: 80vh; overflow-y: auto; gap: .5rem; padding: .4rem; margin: 0; }
+.dash .guild-header .tabs a { font-size: 0; padding: .65rem 0; justify-content: center; text-align: center; }
+.dash .guild-header .tabs a::first-letter { font-size: 1.2rem; }
+.dash .stats-small { grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+.dash .stats-small .card { padding: .6rem .4rem; margin: 0; text-align: center; align-items: center; }
+.dash .stats-small .stat-value { font-size: 1.5rem; }
+.dash .stats-small .stat-label { font-size: .72rem; }
+.dash .stats-small .stat-icon { width: 30px; height: 30px; font-size: 1rem; }
+.timeline { display: flex; overflow-x: auto; padding: .5rem 0; }
+.timeline div { flex: 1 0 8rem; display: flex; flex-direction: column; align-items: center; gap: .5rem; text-align: center; }
+.timeline b { font-size: .8rem; font-weight: 500; background: var(--card-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: .4rem .6rem; min-height: 3.4rem; margin: 0 .3rem; }
+.timeline i { align-self: stretch; height: 14px; background: radial-gradient(circle, var(--accent) 6px, transparent 7px), linear-gradient(var(--border), var(--border)) center / 100% 2px no-repeat; }
+.timeline small { color: var(--muted); }
+.panels { grid-template-columns: 3fr 2fr; }
+.panels .card { margin: 0; min-width: 0; }
+@media (max-width: 760px) { .panels { grid-template-columns: 1fr; } }

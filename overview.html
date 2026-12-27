@@ -9,20 +9,6 @@
 {% endfor %}
 {% if warnings %}<p class="muted small">محتاج مساعدة في حل هذي المشاكل؟ <a href="/dashboard/{{ guild.id }}/support">اطلب مساعدة المطورين</a>.</p>{% endif %}
 
-<div class="card prem-banner {{ 'on' if prem.active else '' }}">
-  <div class="ico">{{ '👑' if prem.active else '🔒' }}</div>
-  <div class="txt">
-    {% if prem.active %}
-      <h3>بريميوم فعّال</h3>
-      <p>القبة الحديدية والمساعد الذكي مفتوحين لسيرفرك. ينتهي <time data-ts="{{ prem.expires }}"></time> (بعد {{ prem.days }} يوم).</p>
-    {% else %}
-      <h3>الخطة المجانية</h3>
-      <p>البريميوم يفتح القبة الحديدية (طرد الحسابات الجديدة تلقائياً) والمساعد الذكي <code>/ask</code> والمحادثة الصوتية.</p>
-    {% endif %}
-  </div>
-  {% if not prem.active and support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}
-</div>
-
 <div class="toolbar">
   <h2>الإحصائيات</h2>
   <div class="seg">
@@ -42,7 +28,17 @@
   {% endfor %}
 </div>
 
-<div class="grid grid-2 mt">
+<div class="card mt">
+  <h3>الخط الزمني</h3>
+  <div class="timeline" id="timeline"><p class="muted">ما فيه أحداث بعد.</p></div>
+</div>
+
+<div class="grid panels mt">
+<div class="card">
+  <h3>النشاط اليومي <span class="muted small">(بتوقيت UTC)</span></h3>
+  <div class="chart-wrap"><canvas id="chart"></canvas></div>
+</div>
+
   <div class="card">
     <h3>توزيع الأعضاء الجدد حسب الفئة</h3>
     {% set total = stats.joins_total %}
@@ -62,8 +58,23 @@
     {% endif %}
     {% if stats.bots_trusted %}<p class="muted small">منهم {{ stats.bots_trusted }} بوت موثوق انسمح له تلقائياً.</p>{% endif %}
   </div>
+</div>
 
-  <div class="card">
+<div class="card mt prem-banner {{ 'on' if prem.active else '' }}">
+  <div class="ico">{{ '👑' if prem.active else '🔒' }}</div>
+  <div class="txt">
+    {% if prem.active %}
+      <h3>بريميوم فعّال</h3>
+      <p>القبة الحديدية والمساعد الذكي مفتوحين لسيرفرك. ينتهي <time data-ts="{{ prem.expires }}"></time> (بعد {{ prem.days }} يوم).</p>
+    {% else %}
+      <h3>الخطة المجانية</h3>
+      <p>البريميوم يفتح القبة الحديدية (طرد الحسابات الجديدة تلقائياً) والمساعد الذكي <code>/ask</code> والمحادثة الصوتية.</p>
+    {% endif %}
+  </div>
+  {% if not prem.active and support_url %}<a class="btn btn-gold btn-sm" href="{{ support_url }}" target="_blank" rel="noopener">اشترك الحين</a>{% endif %}
+</div>
+
+<div class="card mt">
     <h3>من اتخذ القرارات</h3>
     {% if stats.top_mods %}
     <table class="table compact">
@@ -78,12 +89,6 @@
       <p class="muted">ما فيه قرارات في هذي الفترة.</p>
     {% endif %}
   </div>
-</div>
-
-<div class="card mt">
-  <h3>النشاط اليومي <span class="muted small">(بتوقيت UTC)</span></h3>
-  <div class="chart-wrap"><canvas id="chart"></canvas></div>
-</div>
 
 <div class="card mt">
   <div class="toolbar"><h3>آخر الأحداث</h3><a class="small" href="/dashboard/{{ guild.id }}/activity">عرض الكل ←</a></div>
