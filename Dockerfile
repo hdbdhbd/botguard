@@ -11,5 +11,6 @@ COPY requirements.txt requirements-voice.txt ./
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-voice.txt
 
 COPY . .
+ADD https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js static/chart.umd.js
 
 CMD ["python", "main.py"]
