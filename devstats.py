@@ -264,8 +264,7 @@ class DevStats(commands.Cog):
             "joins": series, "guilds": guilds,
         }
 
-    @app_commands.command(name="dev", description="ملخص سريع للمطورين")
-    @app_commands.default_permissions(administrator=True)
+    # أمر /dev انشال: معلومات المطورين في لوحة الموقع فقط
     async def dev_cmd(self, interaction: discord.Interaction):
         if not is_dev(interaction.user.id):
             await interaction.response.send_message("⛔ للمطورين فقط.", ephemeral=True)

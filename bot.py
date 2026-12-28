@@ -614,12 +614,9 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل الاسترجاع: {e}")
     try:
-        if DEV_GUILD_ID:  # وضع التجربة: مزامنة فورية لسيرفر واحد فقط
-            guild = discord.Object(id=DEV_GUILD_ID)
-            bot.tree.copy_global_to(guild=guild)
-            await bot.tree.sync(guild=guild)
-        else:             # الوضع العادي: أوامر عامة لكل السيرفرات
-            await bot.tree.sync()
+        await bot.tree.sync()  # مزامنة عامة فقط: النسخ الخاصة بالسيرفر تسبب تكرار الأوامر
+        global _cleanup
+        _cleanup = asyncio.create_task(clear_guild_copies())
         print("✅ تمت مزامنة أوامر السلاش")
     except discord.HTTPException as e:
         print(f"⚠️ فشلت مزامنة الأوامر: {e}")
@@ -790,6 +787,22 @@ def channel_allowed():
     return app_commands.check(predicate)
 
 
+def _is_public_url(url: str) -> bool:
+    return not any(h in url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
+
+
+async def clear_guild_copies():
+    """يمسح نسخ الأوامر الخاصة بالسيرفرات (هي سبب ظهور الأمر مرتين)."""
+    await bot.wait_until_ready()
+    for g in list(bot.guilds):
+        try:
+            if await bot.tree.fetch_commands(guild=g):
+                bot.tree.clear_commands(guild=g)
+                await bot.tree.sync(guild=g)
+        except discord.HTTPException as e:
+            print(f"⚠️ [الأوامر] {g.name}: {e}")
+
+
 @bot.tree.command(name="help", description="عرض قائمة أوامر البوت")
 @app_commands.guild_only()
 @channel_allowed()
@@ -800,7 +813,6 @@ async def help_cmd(interaction: discord.Interaction):
         ("/ping", "سرعة استجابة البوت"),
         ("/botinfo", "معلومات عن البوت"),
         ("/serverinfo", "معلومات عن السيرفر"),
-        ("/dashboard", "رابط لوحة التحكم (للإدارة)"),
         ("/links", "رابط سيرفر البوت ولوحة التحكم"),
         ("/setlog", "تحديد روم التنبيهات (للإدارة)"),
         ("/joinstats", "إحصائيات الأعضاء الجدد (للإدارة)"),
@@ -828,7 +840,6 @@ async def botinfo_cmd(interaction: discord.Interaction):
     embed = discord.Embed(title="🤖 معلومات البوت", color=discord.Color.purple())
     embed.add_field(name="الاسم", value=str(bot.user), inline=True)
     embed.add_field(name="ID", value=f"`{bot.user.id}`", inline=True)
-    embed.add_field(name="عدد السيرفرات", value=str(len(bot.guilds)), inline=True)
     embed.add_field(name="السرعة", value=f"{round(bot.latency * 1000)}ms", inline=True)
     embed.add_field(name="إصدار discord.py", value=discord.__version__, inline=True)
     embed.set_thumbnail(url=bot.user.display_avatar.url)
@@ -850,21 +861,6 @@ async def serverinfo_cmd(interaction: discord.Interaction):
     if g.icon:
         embed.set_thumbnail(url=g.icon.url)
     await interaction.response.send_message(embed=embed)
-
-
-@bot.tree.command(name="dashboard", description="رابط لوحة التحكم لهذا السيرفر")
-@app_commands.guild_only()
-async def dashboard_cmd(interaction: discord.Interaction):
-    if not can_configure(interaction.user):
-        await interaction.response.send_message("⛔ هذا الأمر للإدارة فقط.", ephemeral=True)
-        return
-    await interaction.response.send_message(
-        f"🖥️ لوحة التحكم: {BASE_URL}/dashboard/{interaction.guild_id}", ephemeral=True
-    )
-
-
-def _is_public_url(url: str) -> bool:
-    return not any(h in url for h in ("localhost", "127.0.0.1", "0.0.0.0"))
 
 
 @bot.tree.command(name="links", description="روابط لوحة التحكم وسيرفر البوت الرسمي")
@@ -948,7 +944,7 @@ async def joinstats_cmd(
         if len(picked) > 25:
             text += f"\n... وآخرين ({len(picked) - 25})"
         embed.add_field(name=f"قائمة {LEVEL_NAMES[level.value]}", value=text, inline=False)
-    embed.set_footer(text="للتفاصيل والرسوم البيانية افتح لوحة التحكم (/dashboard)")
+    embed.set_footer(text="للتفاصيل والرسوم البيانية افتح لوحة التحكم (/links)")
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 

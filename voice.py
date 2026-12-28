@@ -39,11 +39,11 @@ except Exception as e:  # noqa: BLE001
 
 # ══════════ الإعدادات (من .env) ══════════
 GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
-STT_MODEL = os.getenv("VOICE_STT_MODEL", "whisper-large-v3-turbo").strip()
+STT_MODEL = os.getenv("VOICE_STT_MODEL", "whisper-large-v3").strip()
 STT_LANG = os.getenv("VOICE_STT_LANG", "ar").strip()          # ar أو en أو auto (تعرّف تلقائي على اللغة)
-STT_PROMPT = os.getenv("VOICE_STT_PROMPT", "Discord, BotGuard, ban, kick, timeout, premium, ticket").strip()
+STT_PROMPT = os.getenv("VOICE_STT_PROMPT", "سيرفر ديسكورد، حظر، طرد، ميوت، تذكرة، بريميوم، الاسترجاع، Discord, ban, kick, timeout").strip()
 TTS_VOICE = speech.AR_VOICE                                  # الصوت العربي (وصوت إنجليزي تلقائي للكلمات الإنجليزية)
-SILENCE_SECONDS = float(os.getenv("VOICE_SILENCE_SECONDS", "1.0") or 1.0)   # صمت بعده نعتبر الجملة انتهت
+SILENCE_SECONDS = float(os.getenv("VOICE_SILENCE_SECONDS", "1.4") or 1.4)   # صمت بعده نعتبر الجملة انتهت
 MIN_RMS = float(os.getenv("VOICE_MIN_RMS", "250") or 250)                   # أقل مستوى صوت نقبله
 IDLE_LEAVE_SECONDS = 90                                                    # يطلع لو الروم فاضي
 MAX_UTTERANCE_SECONDS = 20
