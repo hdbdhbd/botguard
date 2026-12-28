@@ -38,6 +38,11 @@ document.addEventListener('change', function (e) {
   if (lang !== 'en') return;
 
   var words = {
+    "استرجاع السيرفر:": "Server restore:",
+    "لقطة تلقائية كل ساعة، وترجيع الرومات والرتب المحذوفة بضغطة": "an automatic snapshot every hour, and deleted channels and roles come back in one click",
+    "حدود الخطر:": "Danger limits:",
+    "تحدد كم روم أو رتبة تنحذف عشان البوت يعلن الخطر": "choose how many deleted channels or roles raise the alarm",
+    "تنبيه فوري لصاحب السيرفر عند الحذف الجماعي": "Instant alert to the server owner on mass deletion",
     'حد إعلان الخطر': 'Danger limit', 'عدد الرومات المحذوفة': 'Deleted channels', 'عدد الرتب المحذوفة': 'Deleted roles', 'حفظ الحد': 'Save limit',
     'التنبيهات ما توصلني': 'I’m not getting alerts', 'البوت ما يطرد أو يحظر': 'The bot doesn’t kick or ban', 'ما فهمت إعداد معين': 'I don’t understand a setting',
     'حساسية فحص الحسابات المشبوهة': 'Suspicious account sensitivity', 'البوت يشتغل بشكل غلط': 'The bot is misbehaving', 'شي ثاني': 'Something else',
