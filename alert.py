@@ -8,6 +8,7 @@ import time
 import discord
 
 import db
+import lang
 import restore
 
 DEFAULTS = {"channels": 5, "roles": 5, "seconds": 3}   # يغيرها المالك من صفحة الاسترجاع
@@ -35,6 +36,7 @@ def _view(*buttons):
 async def _dm(guild, text, view=None) -> bool:
     try:
         owner = guild.owner or await _bot.fetch_user(guild.owner_id)
+        lang.CUR.set(guild.id)
         kw = {"view": view} if view else {}
         await owner.send(text[:1900], **kw)
         return True
@@ -170,6 +172,7 @@ class Button(discord.ui.DynamicItem[discord.ui.Button], template=r"rs:(?P<act>[a
         return cls(match["act"], int(match["gid"]), int(match["uid"]), item.label, item.style)
 
     async def callback(self, interaction):
+        lang.CUR.set(self.gid)
         guild = _bot.get_guild(self.gid)
         if not guild or interaction.user.id != guild.owner_id:
             return await interaction.response.send_message("هذا الزر لمالك السيرفر فقط.", ephemeral=True)

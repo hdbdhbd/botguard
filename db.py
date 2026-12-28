@@ -136,6 +136,7 @@ DEFAULTS = {
     "rolewatch_enabled": False,
     "rolewatch_role_ids": [],
     "ping_role_ids": [],
+    "lang": "ar",
     "rolewatch_ping": True,
     "iron_dome_captcha": True,        # تحقق بصورة أرقام قبل الطرد
     "iron_dome_wait": 10,             # مهلة الإجابة (دقائق) وهو مكتوم

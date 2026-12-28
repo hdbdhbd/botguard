@@ -607,6 +607,8 @@ async def setup_hook():
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ تعذر تشغيل النسخ الاحتياطي: {e}")
     try:
+        import lang  # لغة البوت
+        lang.setup(bot)
         import restore  # لقطات السيرفر والاسترجاع
         await restore.setup(bot)
     except Exception as e:  # noqa: BLE001
