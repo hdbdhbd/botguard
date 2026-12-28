@@ -808,6 +808,7 @@ async def help_cmd(interaction: discord.Interaction):
         ("/member", "طرد/حظر/سماح لأشخاص معينين (للإدارة)"),
         ("/ask", "اسأل المساعد الذكي عن الحماية والأحداث (للإدارة)"),
         ("/voice", "محادثة صوتية مع المساعد في روم صوتي (للإدارة)"),
+        ("/language", "تغيير لغة البوت (للإدارة)"),
     ):
         embed.add_field(name=name, value=desc, inline=False)
     await interaction.response.send_message(embed=embed)
