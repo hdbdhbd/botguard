@@ -420,3 +420,13 @@ section.card[hidden] { display: none; }
 
 /* اسم اللوحة يطلع -BOT -X بالترتيب الصح */
 .brand span:last-child { unicode-bidi: isolate; direction: ltr; }
+
+/* الشاشات الكبيرة: شريط جانبي ثابت بالأسماء بدل ☰ */
+@media (min-width: 761px) {
+  body.has-burger:has(.guild-header) .burger,
+  body.has-burger:has(.guild-header) .guild-header .tabs { display: none; }
+  body.has-burger:has(.guild-header) .drawer { display: flex; inset-inline-start: 0; inset-inline-end: auto; width: 14rem; z-index: 15; box-shadow: none; border-width: 0; border-inline-end-width: 1px; }
+  body.has-burger:has(.guild-header) { padding-inline-start: 14rem; }
+  body.has-burger:has(.guild-header) .container { width: auto; min-width: 0; }
+  body.has-burger.dash:has(.guild-header) .container { padding-inline-start: 1rem; }
+}
