@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """🌐 لغة البوت لكل سيرفر: /language. الترجمة تتم على الرسالة قبل إرسالها."""
 import contextvars
+import json
+import os
 import re
 
 import discord
@@ -43,6 +45,14 @@ RULES = [(r"🕒 الحساب جديد \(عمره (\d+) يوم\)", r"🕒 New ac
          (r"`\) حذف (\d+) روم/رتبة\. وش أسوي فيه؟", r"`) deleted \1 channels/roles. What should I do?"),
          (r"(Restore finished: *\d+) من (\d+)", r"\1 of \2")]
 
+# باقي نصوص البوت من lang_en.json: الطويلة تنبدل داخل النص، والقصيرة فقط إذا كانت هي النص كله
+with open(os.path.join(os.path.dirname(__file__), "lang_en.json"), encoding="utf-8") as _f:
+    for _ar, _en in json.load(_f).items():
+        WORDS.setdefault(_ar, _en)
+        if len(_ar) >= 10:
+            PAIRS.append([_ar, _en])
+PAIRS.sort(key=lambda p: -len(p[0]))
+
 
 def is_en(gid) -> bool:
     return bool(gid) and db.settings(gid).get("lang") == "en"
@@ -51,8 +61,8 @@ def is_en(gid) -> bool:
 def tr(text, gid):
     if not text or not is_en(gid):
         return text
-    if text in WORDS:
-        return WORDS[text]
+    if text.strip() in WORDS:
+        return WORDS[text.strip()]
     for ar, en in PAIRS:
         text = text.replace(ar, en + " " if ar.endswith(" ") and not en.endswith(" ") else en)
     for pattern, repl in RULES:
@@ -71,6 +81,8 @@ def _translate(args, kw, gid):
         e.title, e.description = tr(e.title, gid), tr(e.description, gid)
         for i, f in enumerate(e.fields):
             e.set_field_at(i, name=tr(f.name, gid), value=tr(f.value, gid), inline=f.inline)
+        if e.author.name:
+            e.set_author(name=tr(e.author.name, gid), url=e.author.url, icon_url=e.author.icon_url)
         if e.footer.text:
             e.set_footer(text=tr(e.footer.text, gid), icon_url=e.footer.icon_url)
     view = kw.get("view")
